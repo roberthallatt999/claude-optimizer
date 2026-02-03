@@ -48,8 +48,8 @@ Enhance technology detection:
 ### Clone Repository
 
 ```bash
-git clone https://github.com/example-org/ai-config-repo.git
-cd ai-config-repo
+git clone https://github.com/roberthallatt/claude-config.git
+cd claude-config
 ```
 
 ### Create Test Projects
