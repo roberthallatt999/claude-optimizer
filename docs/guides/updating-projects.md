@@ -164,9 +164,9 @@ done
 
 The configuration doesn't include version numbers. Track updates via:
 
-1. **Git in ai-config-repo**
+1. **Git in claude-optimizer repo**
    ```bash
-   cd ai-config-repo
+   cd claude-optimizer
    git log --oneline
    ```
 
