@@ -5,7 +5,7 @@
 # Note: the remote backup verification script (stat -c, ls -t, chmod) and the server-side
 # schema-check baseline are first exercised against a real server on the first real staging run.
 set -uo pipefail
-EE_MIGRATE_VERSION="1.6.0"
+EE_MIGRATE_VERSION="1.7.0"
 # >>> site config (preserved by ee-migrate-install.sh)
 SITE=""                 # e.g. cps
 SSH_HOST=""             # e.g. websvr-cps
@@ -386,7 +386,15 @@ print_recovery() {
 }
 
 print_remote_restore() {
-  echo "  restore (you run this): ssh $SSH_HOST \"mysql --defaults-extra-file='$(target_defaults)' '$(target_db)' < '${BACKUP_FILE}'\"" >&2
+  if [[ -n "$(target_defaults)" ]]; then
+    echo "  restore (you run this): ssh $SSH_HOST \"mysql --defaults-extra-file='$(target_defaults)' '$(target_db)' < '${BACKUP_FILE}'\"" >&2
+  elif [[ "$TARGET" == "prod" ]]; then
+    # unix_socket auth: the SSH user's MariaDB account is read-only on production, so a restore
+    # needs Plesk's admin login, which only root can read.
+    echo "  restore (you run this as root on the server, after su -): MYSQL_PWD=\"\$(cat /etc/psa/.psa.shadow)\" mysql -uadmin '$(target_db)' < '${BACKUP_FILE}'" >&2
+  else
+    echo "  restore (you run this): ssh $SSH_HOST \"mysql '$(target_db)' < '${BACKUP_FILE}'\"" >&2
+  fi
 }
 
 # A migrate step that failed or was not recorded: nothing reliable to roll back, restore only.
@@ -714,7 +722,12 @@ impact_report() {
 cmd_rehearse() {
   local name dump rc local_out
   preflight_sync_library
-  [[ -n "$(target_defaults)" ]] || die "config: $TARGET MySQL defaults path is empty (refusing the login fallback)"
+  # An empty defaults path means unix_socket auth: export_db then passes no login options at all.
+  # Only a library new enough to define sync_prod_db does that; an older export_db would send an
+  # empty -u/-p login instead.
+  if [[ -z "$(target_defaults)" ]] && ! declare -F sync_prod_db >/dev/null; then
+    die "config: $TARGET MySQL defaults path is empty but the shared sync library predates unix_socket auth (update functions-websavers.sh)"
+  fi
   [[ -n "$(target_db)" && -n "$LOCAL_DB" ]] || die "config: target and local database names are required"
   local_out="$(local_status_json 2>&1)"
   jq -e 'type == "object"' >/dev/null 2>&1 <<<"$local_out" \

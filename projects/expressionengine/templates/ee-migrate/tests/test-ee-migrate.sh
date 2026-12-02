@@ -140,7 +140,7 @@ check "backup dir inside releases -> exit 2" '[[ $RC -eq 2 && "$OUT" == *"outsid
 EQREL="$(make_runner eqrel PROD_BACKUP_DIR=/srv/prod/httpdocs/current)"
 run "$EQREL" prod status
 check "backup dir equal to release path -> exit 2" '[[ $RC -eq 2 && "$OUT" == *"outside the release tree"* ]]'
-grep -q '^EE_MIGRATE_VERSION="1.6.0"' "$TEMPLATE" && ok "EE_MIGRATE_VERSION present" || ko "EE_MIGRATE_VERSION present"
+grep -q '^EE_MIGRATE_VERSION="1.7.0"' "$TEMPLATE" && ok "EE_MIGRATE_VERSION present" || ko "EE_MIGRATE_VERSION present"
 EMPTY="$(make_runner empty SSH_HOST=)"
 run "$EMPTY" prod status
 check "empty config -> exit 2" '[[ $RC -eq 2 && "$OUT" == *"SSH_HOST is empty"* ]]'
@@ -411,9 +411,35 @@ printf 'export_db() { :; }\nimport_db() { :; }\n' > "$work/lib-partial.sh"
 EE_MIGRATE_FUNCTIONS="$work/lib-partial.sh" run "$RUNNER" staging rehearse
 check "library lacking download_db -> exit 2 naming it" '[[ $RC -eq 2 && "$OUT" == *"does not define download_db"* ]]'
 check "partial library: no snapshot, no ssh" '! grep -q "ddev snapshot" "$STUB_LOG" && ! grep -q "^ssh" "$STUB_LOG"'
-EMPTYDEF="$(make_runner emptydef STAGING_MYSQL_DEFAULTS=)"
+EMPTYDEF="$(make_runner emptydef STAGING_MYSQL_DEFAULTS= PROD_MYSQL_DEFAULTS=)"
+printf 'export_db() { :; }\ndownload_db() { :; }\nimport_db() { :; }\n' > "$work/lib-old.sh"
+EE_MIGRATE_FUNCTIONS="$work/lib-old.sh" run "$EMPTYDEF" staging rehearse
+check "empty defaults + pre-unix_socket library -> exit 2, no snapshot" \
+  '[[ $RC -eq 2 && "$OUT" == *"predates unix_socket"* ]] && ! grep -q "ddev snapshot" "$STUB_LOG"'
+
+# unix_socket auth (empty defaults path, current library)
+reset_stub
+rm -f "$STAMPS/prod.json" "$STAMPS/staging.json"
+echo '{"pending":["a","b"],"missing_files":[],"commit":"abc123","counts":{"tables":10,"channel_titles":5,"channel_fields":3}}' \
+  > "$STUB_DIR/migrate-status.json"
+echo '{"pending":["a","b"],"counts":{"tables":10,"channel_titles":5,"channel_fields":3}}' > "$STUB_DIR/local-status.json"
 run "$EMPTYDEF" staging rehearse
-check "empty defaults path -> exit 2, no snapshot" '[[ $RC -eq 2 ]] && ! grep -q "ddev snapshot" "$STUB_LOG"'
+check "empty defaults (unix_socket) -> rehearse passes" '[[ $RC -eq 0 && "$OUT" == *"rehearsal PASS"* ]]'
+check "unix_socket: export_db gets no defaults file and no login args" \
+  'grep "^export_db " "$STUB_LOG" | grep -q "stub-host   stgdb /srv/stg/httpdocs/current MYSQL_DEFAULTS_FILE=$"'
+# Prints the recovery line the runner would show, using only its own helper functions.
+restore_text() {
+  local runner=$1 target=$2
+  bash -c 'source <(sed -n "/^target_db()/p;/^target_defaults()/,/^}/p;/^print_remote_restore()/,/^}/p" "$1")
+    SSH_HOST=h PROD_DB=p STAGING_DB=s PROD_MYSQL_DEFAULTS= STAGING_MYSQL_DEFAULTS=
+    TARGET=$2 BACKUP_FILE=/b/x.sql print_remote_restore' _ "$runner" "$target" 2>&1
+}
+RESTORE_STG="$(restore_text "$EMPTYDEF" staging)"
+RESTORE_PROD="$(restore_text "$EMPTYDEF" prod)"
+check "restore text: staging over ssh without a defaults file" \
+  '[[ "$RESTORE_STG" == *"ssh h \"mysql '"'"'s'"'"' < '"'"'/b/x.sql'"'"'\""* && "$RESTORE_STG" != *defaults-extra-file* ]]'
+check "restore text: prod as root with the Plesk admin login" \
+  '[[ "$RESTORE_PROD" == *"as root"*"mysql -uadmin '"'"'p'"'"' < '"'"'/b/x.sql'"'"'"* ]]'
 
 # ---- Task 14: local test ----
 LOCALMIG=a
