@@ -51,6 +51,7 @@ jobs:
           test-safety-guard.sh
           test-secret-scanning.sh
           test-security-policy.sh
+          test-prompt-cache.sh
           projects/common/detect-frontend.sh
           projects/common/hooks/safety-guard.sh
           projects/common/okf/okf-check.sh
@@ -58,6 +59,8 @@ jobs:
           scripts/sync-noslop.sh
           scripts/vendor-skills.sh
           scripts/install-global-guard.sh
+          scripts/install-statusline.sh
+          scripts/statusline.sh
           global-skills/noslop/scripts/profile.sh
           scripts/link-global-skills.sh
           scripts/install-noslop-prune.sh

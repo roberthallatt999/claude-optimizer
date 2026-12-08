@@ -123,7 +123,14 @@ Every deployment includes the memory system and token-saving defaults:
 | `--no-response-style` | Omit the Response Style block (removes it on `--refresh`) |
 | `--eager-libraries` | Keep `@.claude/libraries/*.md` imports (loaded every session) |
 | `--effort=<level>` | Set `effortLevel` (`low`, `medium`, `high`, `xhigh`, `max`) in `settings.local.json` |
+| `--cache-ttl=<ttl>` | Prompt cache lifetime for the main conversation: `1h` (the default when the key is unset), `5m`, or `off` to leave `promptCacheTtl` alone (see [Prompt Caching](prompt-caching.md)) |
 | `--okf-memory` | Store project memory as an OKF bundle in `.okf/` instead of `MEMORY.md` (see [Memory System Guide](memory-system.md)) |
+
+Prompt caching itself is automatic in Claude Code. ai-config sets `promptCacheTtl: "1h"` once
+(never overriding a value already there), so the cache survives a pause of up to an hour on an
+API key or usage credits as well as on a subscription, and `--doctor` warns about settings that
+defeat the cache: `DISABLE_PROMPT_CACHING*`, `opusplan`, tool search turned off, skills that pin
+a model. `scripts/install-statusline.sh` puts the hit rate at the bottom of every session.
 
 For JavaScript-framework stacks, an installed [codegraph](https://github.com/colbymchenry/codegraph)
 with an existing `.codegraph/` index is registered automatically at local MCP scope; nothing is

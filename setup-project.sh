@@ -84,6 +84,7 @@ SAVE_POLICY=false              # --save-policy writes ai-config.conf from the pr
 UNINSTALL=false                # --uninstall removes ai-config from the project (everything removed is backed up)
 RUN_MODE=deploy                # deploy | refresh | uninstall — recorded in .claude/ai-config/version
 EFFORT_LEVEL=""                # Optional --effort=<low|medium|high|xhigh|max> → effortLevel in settings.local.json
+CACHE_TTL=""                   # --cache-ttl=<5m|1h|off> → promptCacheTtl in settings.local.json (empty: 1h when unset)
 SUPERPOWERS_MODE=""            # all, core, minimal, custom
 SUPERPOWERS_CUSTOM_SKILLS=""   # comma-separated skill names
 
@@ -343,6 +344,7 @@ apply_project_policy() {
       name)    if ! cli_flag_seen --name;  then PROJECT_NAME="$val"; fi ;;
       slug)    if ! cli_flag_seen --slug;  then PROJECT_SLUG="$val"; fi ;;
       effort)  if ! cli_flag_seen --effort; then EFFORT_LEVEL="$val"; fi ;;
+      cache-ttl) if ! cli_flag_seen --cache-ttl; then CACHE_TTL="$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]')"; fi ;;
       okf-memory)
         if [[ -n "$b" ]] && ! cli_flag_seen --okf-memory; then OKF_MEMORY="$b"; fi ;;
       design-skills)
@@ -542,6 +544,10 @@ while [[ $# -gt 0 ]]; do
       EFFORT_LEVEL="${1#*=}"
       shift
       ;;
+    --cache-ttl=*)
+      CACHE_TTL="$(printf '%s' "${1#*=}" | tr '[:upper:]' '[:lower:]')"
+      shift
+      ;;
     --apply-pending)
       APPLY_PENDING=true
       shift
@@ -628,6 +634,8 @@ while [[ $# -gt 0 ]]; do
       echo "  --eager-libraries       Keep @imports of .claude/libraries (loads them every session)"
       echo "  --no-claudeignore       Don't generate .claudeignore (deny rules are applied either way)"
       echo "  --effort=<level>        Set effortLevel (low|medium|high|xhigh|max) in settings.local.json"
+      echo "  --cache-ttl=<ttl>       Prompt cache lifetime for the main conversation: 1h (default when unset),"
+      echo "                          5m, or off to leave promptCacheTtl alone"
       echo "  --okf-memory            Record project memory as an OKF bundle in .okf/ instead of MEMORY.md"
       echo "  --design-skills         Front-end design skills (Impeccable, web-design-guidelines, GSAP when"
       echo "                          detected). On by default for JS front-end stacks; this adds them to CMS stacks"
@@ -659,6 +667,10 @@ fi
 
 if [[ -n "$EFFORT_LEVEL" ]] && [[ ! "$EFFORT_LEVEL" =~ ^(low|medium|high|xhigh|max)$ ]]; then
   echo -e "${RED}Error: --effort must be one of: low, medium, high, xhigh, max${NC}"
+  exit 1
+fi
+if [[ -n "$CACHE_TTL" ]] && [[ ! "$CACHE_TTL" =~ ^(5m|1h|off)$ ]]; then
+  echo -e "${RED}Error: --cache-ttl must be one of: 5m, 1h, off${NC}"
   exit 1
 fi
 
@@ -927,6 +939,7 @@ save_project_policy() {
     [[ "$NO_RESPONSE_STYLE" == true ]] && echo "response-style = false"
     [[ "$NO_CLAUDEIGNORE" == true ]]  && echo "claudeignore = false"
     [[ -n "$EFFORT_LEVEL" ]]          && echo "effort = $EFFORT_LEVEL"
+    [[ -n "$CACHE_TTL" ]]             && echo "cache-ttl = $CACHE_TTL"
     [[ -n "$PHILTER_SET" ]]           && echo "philter = $PHILTER_SET"
     echo ""
     echo "[decisions]"
@@ -2222,6 +2235,234 @@ apply_effort_level() {
   fi
 }
 
+# ----------------------------------------------------------------------------
+# Prompt cache
+# ----------------------------------------------------------------------------
+# Claude Code caches the prompt prefix on its own; nothing here turns caching on. What a
+# deployment can decide is how long the cache survives a pause. Claude Code asks for the
+# one-hour lifetime only on a subscription within its included usage; on an API key, on usage
+# credits, or through a cloud provider it falls back to five minutes, and the first turn after a
+# coffee break then re-reads the whole conversation at the full input price. A developer who
+# works interactively steps away for 5–60 minutes often enough that the hour pays for itself
+# (its cache writes cost 2× instead of 1.25×, and a read refreshes the timer for free), so the
+# default here is 1h for the main conversation. Subagents keep Claude Code's 5m: they run
+# inside a turn and rarely idle. The key needs Claude Code 2.1.242; older versions get nothing.
+#
+# Everything else that protects the cache is about *not* doing things (switching models or
+# effort mid-session, turning tool search off, denying whole tools, shipping skills that pin a
+# model), so it lives in verify_prompt_cache() as --doctor checks, not in deployed context —
+# a rule about caching would itself be tokens in every request.
+CACHE_TTL_MIN_VERSION="2.1.242"
+
+# claude_version — the installed Claude Code version (AI_CONFIG_CLAUDE_VERSION overrides, for
+# tests), or empty when claude isn't on PATH or doesn't answer.
+claude_version() {
+  if [[ -n "${AI_CONFIG_CLAUDE_VERSION:-}" ]]; then printf '%s' "$AI_CONFIG_CLAUDE_VERSION"; return 0; fi
+  command -v claude &>/dev/null || return 0
+  claude --version </dev/null 2>/dev/null | sed -n 's/^\([0-9][0-9.]*\).*/\1/p' | head -n 1
+}
+
+# version_at_least <have> <want> — dotted numeric comparison; bash 3.2 and BSD sort safe.
+version_at_least() {
+  local have="$1" want="$2" a b i
+  local -a ha wa
+  IFS=. read -r -a ha <<< "$have"
+  IFS=. read -r -a wa <<< "$want"
+  for ((i = 0; i < ${#wa[@]}; i++)); do
+    a="${ha[$i]:-0}"; b="${wa[$i]:-0}"
+    [[ "$a" =~ ^[0-9]+$ ]] || a=0
+    if ((a > b)); then return 0; fi
+    if ((a < b)); then return 1; fi
+  done
+  return 0
+}
+
+# cache_ttl_supported — true unless an installed Claude Code is known to predate promptCacheTtl.
+cache_ttl_supported() {
+  local v
+  v="$(claude_version)"
+  [[ -z "$v" ]] && return 0
+  version_at_least "$v" "$CACHE_TTL_MIN_VERSION"
+}
+
+apply_prompt_cache_ttl() {
+  local target_file="$PROJECT_DIR/.claude/settings.local.json"
+  local ttl="$CACHE_TTL" current updated
+  case "$ttl" in
+    off) return 0 ;;
+    ""|5m|1h) ;;
+    *)
+      echo -e "  ${YELLOW}⚠${NC}  cache-ttl '$ttl' isn't 5m, 1h or off — promptCacheTtl left alone"
+      return 0 ;;
+  esac
+  if ! command -v jq &>/dev/null || [[ "$DRY_RUN" != true && ! -f "$target_file" ]]; then
+    echo -e "  ${YELLOW}⚠${NC}  Could not set promptCacheTtl (requires jq and .claude/settings.local.json)"
+    return 0
+  fi
+  current=""
+  [[ -f "$target_file" ]] && current="$(jq -r '.promptCacheTtl // empty' "$target_file" 2>/dev/null)"
+  # Default mode never overrides a value the developer (or an earlier run) chose.
+  if [[ -z "$ttl" ]]; then
+    [[ -n "$current" ]] && return 0
+    ttl="1h"
+  fi
+  [[ "$current" == "$ttl" ]] && return 0
+  if ! cache_ttl_supported; then
+    echo -e "  ${CYAN}○${NC} promptCacheTtl not set: Claude Code $(claude_version) predates it (needs $CACHE_TTL_MIN_VERSION)"
+    return 0
+  fi
+  if [[ "$DRY_RUN" == true ]]; then
+    echo -e "  ${YELLOW}[DRY-RUN]${NC} Set promptCacheTtl=$ttl in settings.local.json"
+    return 0
+  fi
+  local pause="five-minute"
+  [[ "$ttl" == 1h ]] && pause="one-hour"
+  if updated=$(jq --arg t "$ttl" '.promptCacheTtl = $t' "$target_file"); then
+    if write_json_if_changed "$target_file" "$updated"; then
+      echo -e "  ${GREEN}✓${NC} settings.local.json: promptCacheTtl=$ttl (the main conversation's cache survives $pause pauses)"
+    fi
+  fi
+}
+
+# env_var_set_anywhere <NAME> [any] — where a Claude Code environment variable is set: the shell,
+# or the env block of the project's local, project's shared, or user settings. Prints one
+# "<location>=<value>" per line; nothing when unset everywhere. By default a "0"/"false" value
+# counts as unset (the DISABLE_* switches); "any" reports every non-empty value.
+env_var_set_anywhere() {
+  local name="$1" mode="${2:-on}" f label val
+  _counts() { [[ -n "$1" ]] && { [[ "$mode" == any ]] || [[ "$1" != 0 && "$1" != false ]]; }; }
+  val="${!name:-}"
+  if _counts "$val"; then echo "the shell environment=$val"; fi
+  for f in "$PROJECT_DIR/.claude/settings.local.json" "$PROJECT_DIR/.claude/settings.json" "${AI_CONFIG_USER_SETTINGS:-$HOME/.claude/settings.json}"; do
+    [[ -f "$f" ]] || continue
+    val="$(jq -r --arg n "$name" '.env[$n] // empty | tostring' "$f" 2>/dev/null)"
+    if _counts "$val"; then
+      case "$f" in
+        "$PROJECT_DIR"/*) label="$(rel_path "$f")" ;;
+        *) label="${f/#$HOME/\~}" ;;
+      esac
+      echo "$label=$val"
+    fi
+  done
+  unset -f _counts
+}
+
+# instruction_files_pinning_model — skills and commands in the project whose frontmatter sets a
+# model (other than inherit) without running in a fork. Each invocation of one is a model switch
+# for that turn: the next request re-reads the whole conversation with no cache hits.
+instruction_files_pinning_model() {
+  local f fm model
+  while IFS= read -r f; do
+    [[ -f "$f" ]] || continue
+    fm="$(awk 'NR==1 && $0 != "---" {exit} NR>1 && $0 == "---" {exit} NR>1 {print}' "$f")"
+    [[ -n "$fm" ]] || continue
+    model="$(printf '%s\n' "$fm" | sed -n 's/^model:[[:space:]]*\([^[:space:]#]*\).*/\1/p' | head -n 1)"
+    [[ -n "$model" && "$model" != inherit ]] || continue
+    if printf '%s\n' "$fm" | grep -q -E '^context:[[:space:]]*fork'; then continue; fi
+    echo "$(rel_path "$f") ($model)"
+  done < <(find "$PROJECT_DIR/.claude/skills" "$PROJECT_DIR/.claude/commands" -type f -name '*.md' 2>/dev/null | sort)
+}
+
+# claude_md_loaded_lines — lines CLAUDE.md puts into every request: the file plus the files its
+# @imports pull in (one level; imports in code spans don't count). Prints "<total> <imported>".
+claude_md_loaded_lines() {
+  local claude_md="$1" total imported=0 line target n
+  total="$(wc -l < "$claude_md" | tr -d ' ')"
+  while IFS= read -r line; do
+    target="${line#@}"
+    # shellcheck disable=SC2088  # a literal "~/" prefix in an @import, expanded by hand
+    case "$target" in
+      '~/'*) target="$HOME/${target#'~/'}" ;;
+      /*) ;;
+      *) target="$(dirname "$claude_md")/$target" ;;
+    esac
+    if [[ -f "$target" ]]; then
+      n="$(wc -l < "$target" | tr -d ' ')"
+      imported=$((imported + n))
+    fi
+  done < <(grep -E '^@[^ `]+' "$claude_md" 2>/dev/null | sed 's/[[:space:]].*$//')
+  echo "$((total + imported)) $imported"
+}
+
+# verify_prompt_cache — read-only checks that the project's configuration lets Claude Code's
+# prompt cache do its work. Run from verify_deployment once settings.local.json parsed.
+verify_prompt_cache() {
+  local settings="$PROJECT_DIR/.claude/settings.local.json"
+  local user_settings="${AI_CONFIG_USER_SETTINGS:-$HOME/.claude/settings.json}"
+  local v where found ttl model pinned sizes total imported f
+  command -v jq &>/dev/null || return 0
+
+  # Caching switched off somewhere Claude Code reads.
+  for v in DISABLE_PROMPT_CACHING DISABLE_PROMPT_CACHING_OPUS DISABLE_PROMPT_CACHING_SONNET DISABLE_PROMPT_CACHING_HAIKU DISABLE_PROMPT_CACHING_FABLE; do
+    where="$(env_var_set_anywhere "$v" | cut -d= -f1 | paste -sd ',' - | sed 's/,/, /g')"
+    [[ -n "$where" ]] && hc_warn "$v is set in $where — every request re-reads the full context at the uncached price; unset it unless you are debugging caching"
+  done
+  where="$(env_var_set_anywhere FORCE_PROMPT_CACHING_5M | cut -d= -f1 | paste -sd ',' - | sed 's/,/, /g')"
+  [[ -n "$where" ]] && hc_warn "FORCE_PROMPT_CACHING_5M is set in $where — it overrides promptCacheTtl; the cache expires five minutes after each request"
+
+  # The lifetime this project asks for.
+  ttl="$(jq -r '.promptCacheTtl // empty' "$settings" 2>/dev/null)"
+  if [[ -n "$ttl" ]]; then
+    case "$ttl" in
+      1h) hc_ok "Prompt cache TTL: 1h for the main conversation (survives pauses up to an hour)" ;;
+      5m) hc_ok "Prompt cache TTL: 5m for the main conversation (set by choice; --cache-ttl=1h for longer pauses)" ;;
+      *)  hc_warn "promptCacheTtl is '$ttl' in $(rel_path "$settings") — Claude Code accepts only 5m or 1h and ignores anything else" ;;
+    esac
+  elif [[ "$CACHE_TTL" == off ]]; then
+    hc_info "promptCacheTtl not set (cache-ttl = off): Claude Code picks the lifetime — 1h on a subscription within plan usage, 5m otherwise"
+  elif ! cache_ttl_supported; then
+    hc_info "promptCacheTtl needs Claude Code $CACHE_TTL_MIN_VERSION (installed: $(claude_version)) — upgrade, then --refresh"
+  else
+    hc_warn "promptCacheTtl not set — on an API key or usage credits the cache expires five minutes after each request; run --refresh (or set cache-ttl = off in $POLICY_FILE_NAME)"
+  fi
+
+  # Settings that make a fresh cache mid-session.
+  for f in "$settings" "$PROJECT_DIR/.claude/settings.json" "$user_settings"; do
+    [[ -f "$f" ]] || continue
+    model="$(jq -r '.model // empty' "$f" 2>/dev/null)"
+    if [[ "$model" == opusplan ]]; then
+      case "$f" in "$PROJECT_DIR"/*) where="$(rel_path "$f")" ;; *) where="${f/#$HOME/\~}" ;; esac
+      hc_warn "model is 'opusplan' in $where — every plan-mode toggle switches model, and each switch re-reads the whole conversation uncached; pin one model instead"
+    fi
+  done
+  found="$(env_var_set_anywhere ENABLE_TOOL_SEARCH any | head -n 1)"
+  if [[ -n "$found" ]]; then
+    where="${found%%=*}"; v="${found#*=}"
+    case "$v" in
+      true|"") ;;
+      false) hc_warn "ENABLE_TOOL_SEARCH=false in $where — MCP tool schemas load into the cached prefix, so a server connecting or a tool denied mid-session rebuilds the cache; remove it to defer tools" ;;
+      *) hc_info "ENABLE_TOOL_SEARCH=$v in $where — MCP tools load upfront until they pass that share of the context window" ;;
+    esac
+  fi
+  if [[ -f "$PROJECT_DIR/.mcp.json" ]]; then
+    v="$(jq -r '[(.mcpServers // {}) | to_entries[] | select(.value.alwaysLoad == true) | .key] | join(", ")' "$PROJECT_DIR/.mcp.json" 2>/dev/null)"
+    [[ -n "$v" ]] && hc_info "MCP server(s) with alwaysLoad in .mcp.json ($v) put their full tool schemas into every request"
+  fi
+  pinned="$(instruction_files_pinning_model | paste -sd ',' - | sed 's/,/, /g')"
+  if [[ -n "$pinned" ]]; then
+    hc_warn "Skill/command frontmatter pins a model: $pinned — each invocation on another model re-reads the conversation uncached; use 'model: inherit' or 'context: fork'"
+  fi
+
+  # What every request carries.
+  if [[ -f "$PROJECT_DIR/CLAUDE.md" ]]; then
+    sizes="$(claude_md_loaded_lines "$PROJECT_DIR/CLAUDE.md")"
+    total="${sizes% *}"; imported="${sizes#* }"
+    if [[ "$total" -gt 500 ]]; then
+      hc_warn "CLAUDE.md loads $total lines into every request ($imported via @imports) — Anthropic recommends under 200; move workflow detail into skills or path-scoped rules"
+    elif [[ "$total" -gt 200 ]]; then
+      hc_info "CLAUDE.md loads $total lines into every request ($imported via @imports); Anthropic recommends under 200 — cached after the first turn, but each /compact re-reads it"
+    else
+      hc_ok "CLAUDE.md loads $total lines into every request"
+    fi
+  fi
+
+  # Seeing it.
+  if ! jq -e '.statusLine' "$user_settings" >/dev/null 2>&1 && ! jq -e '.statusLine' "$settings" >/dev/null 2>&1 \
+    && ! jq -e '.statusLine' "$PROJECT_DIR/.claude/settings.json" >/dev/null 2>&1; then
+    hc_info "No status line configured — $SCRIPT_DIR/scripts/install-statusline.sh shows the cache hit rate, context size and cost while you work (/usage shows them on demand)"
+  fi
+}
+
 deploy_agents_md() {
   local label="${1:-Deploying}"
   echo ""
@@ -3300,6 +3541,7 @@ verify_deployment() {
     if [[ "$(jq -r '.enableAllProjectMcpServers // false' "$settings" 2>/dev/null)" == "true" ]]; then
       hc_warn "enableAllProjectMcpServers is true in $(rel_path "$settings") — every server in a project .mcp.json starts with no approval. Set it to false so only enabledMcpjsonServers start: jq '.enableAllProjectMcpServers = false' … "
     fi
+    verify_prompt_cache
   fi
   if [[ -d "$PROJECT_DIR/.claude/skills/superpowers" ]]; then
     if superpowers_plugin_enabled_globally; then
@@ -3942,7 +4184,7 @@ do_uninstall() {
   if [[ -f "$PROJECT_DIR/MEMORY.md" ]]; then echo "  MEMORY.md (project memory)"; fi
   if [[ -d "$PROJECT_DIR/.okf" ]]; then echo "  .okf/ (knowledge bundle)"; fi
   if [[ -f "$PROJECT_DIR/.philter" ]]; then echo "  .philter (committed Philter policy set — delete it yourself if unwanted)"; fi
-  echo "  .gitignore entries, other settings (model, env, enabledPlugins, effortLevel), backups in .claude/ai-config/"
+  echo "  .gitignore entries, other settings (model, env, enabledPlugins, effortLevel, promptCacheTtl), backups in .claude/ai-config/"
   if [[ -d "$PROJECT_DIR/.codegraph" ]]; then
     echo "  codegraph MCP registration — remove with: claude mcp remove codegraph --scope local"
   fi
@@ -5236,6 +5478,7 @@ if [[ "$REFRESH" == true ]]; then
   # Re-apply the shared safety policy (deny/ask rules, safety-guard hook) and shared rules
   apply_security_policy
   apply_effort_level
+  apply_prompt_cache_ttl
   refresh_common_rules
   scope_unscoped_rules
   if [[ "$OKF_MEMORY" == true ]]; then
@@ -5534,9 +5777,10 @@ if [[ -f "$STACK_DIR/settings.local.json" ]]; then
   merge_settings_json "$STACK_DIR/settings.local.json" "$PROJECT_DIR/.claude/settings.local.json"
 fi
 
-# 3b. Shared safety policy (all stacks, no flag required) + optional effort level
+# 3b. Shared safety policy (all stacks, no flag required) + optional effort level + cache TTL
 apply_security_policy
 apply_effort_level
+apply_prompt_cache_ttl
 
 # 4. Copy VSCode settings
 vscode_source=""

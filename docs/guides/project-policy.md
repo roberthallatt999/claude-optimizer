@@ -78,6 +78,7 @@ one run.
 | `stack` | any stack id | `--stack=` |
 | `name`, `slug` | text | `--name=`, `--slug=` |
 | `effort` | `low`…`max` | `--effort=` |
+| `cache-ttl` | `1h`, `5m`, `off` | `--cache-ttl=` |
 | `okf-memory` | `true`/`false` | `--okf-memory` |
 | `orchestrator` | `true`/`false` | `--orchestrator` |
 | `shared-policy` | `true`/`false` | `--shared-policy` |

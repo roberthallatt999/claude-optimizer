@@ -68,6 +68,8 @@ This repository provides automated Claude Code configuration deployment across *
 - `scripts/sync-noslop.sh` - Build (or `--update`) the global `noslop` skill from its CPS overlay and pinned upstream copy
 - `scripts/vendor-skills.sh` - `--list` / `--fetch` / `--bump` the third-party skills pinned in `vendor/skills.conf` (patches in `vendor/patches/`)
 - `scripts/link-global-skills.sh` - Link `global-skills/*` and the private `~/.config/ai-config/skills/*` into `~/.claude/skills/` (used by `install.sh` and every `ai-config` run)
+- `scripts/statusline.sh` - Claude Code status line: context used, prompt-cache hit rate and TTL, effort, session cost
+- `scripts/install-statusline.sh` - Register it as the user-level `statusLine` (`--check` / `--remove` / `--force`; `install.sh` runs it when no status line is configured)
 - `global-skills/noslop/scripts/profile.sh` - Print the active profile (env, nearest `ai-config.conf`, machine default)
 
 ### Template Structure
@@ -116,7 +118,7 @@ superpowers/
 ├── commands/                 # Slash commands
 └── hooks/                    # Session hooks
 
-test-*.sh                     # 22 test suites, each independently runnable
+test-*.sh                     # 25 test suites, each independently runnable
 run-tests.sh                  # Runs every test-*.sh suite, or a selected subset
 ai-config-fleet.sh            # --doctor / --refresh / --list across many projects
 .github/workflows/tests.yml   # CI: runs the suites on macOS + Ubuntu, plus shellcheck
@@ -240,6 +242,24 @@ readable text such as `(brand green: not set)` rather than a fake value.
 
 ## Recent Changes
 
+- **Prompt cache lifetime, and the settings that defeat the cache** — Claude Code caches the
+  prompt prefix on its own, so there is nothing to turn on; what a deployment decides is how
+  long the cache survives a pause. Every deploy and `--refresh` now sets `promptCacheTtl: "1h"`
+  in `settings.local.json` when the key is absent (a value already there is kept), so a session
+  on an API key or usage credits keeps the hour a subscription already gets and a coffee break
+  doesn't re-read the whole conversation at full price. `--cache-ttl=5m|1h|off` and `cache-ttl`
+  under `[options]` override it; `off` leaves the key alone; `--save-policy` records an explicit
+  value. The key needs Claude Code 2.1.242, and an older `claude` on PATH skips it with a note.
+  Subagents keep their five-minute default. `--doctor` gained a Prompt cache section: it warns
+  about `DISABLE_PROMPT_CACHING*` or `FORCE_PROMPT_CACHING_5M` anywhere Claude Code reads them,
+  an invalid or missing TTL, `model: opusplan`, `ENABLE_TOOL_SEARCH=false`, skills or commands
+  whose frontmatter pins a `model:` without `context: fork`, and a `CLAUDE.md` over 500 lines
+  (`@imports` counted); `alwaysLoad` MCP servers and a 200–500 line `CLAUDE.md` are info. No
+  always-loaded text was added: a rule about caching would itself cost tokens on every request.
+  `scripts/statusline.sh` shows context used, cache hit rate with warm/cold and TTL, the last
+  miss cause, effort and session cost; `scripts/install-statusline.sh` registers it at user level
+  (never replacing a status line that isn't ours without `--force`) and `install.sh` runs it.
+  Tests: `test-prompt-cache.sh`. Guide: `docs/guides/prompt-caching.md`.
 - **Philter policy set per project (opt-in)** — `philter = <set>` under `[options]` in
   `ai-config.conf` makes setup and `--refresh` write a committed `.philter` naming the
   [philter-guard](https://github.com/roberthallatt999/philter-guard) policy set for that
@@ -623,6 +643,12 @@ ai-config --project=. --orchestrator
 
 # Guard every Claude session on this machine (install.sh runs it; --check / --remove)
 scripts/install-global-guard.sh
+
+# Prompt cache lifetime (1h is set by default when unset; off leaves promptCacheTtl alone)
+ai-config --project=. --cache-ttl=5m
+
+# Status line with context used, cache hit rate and session cost (once per computer)
+scripts/install-statusline.sh
 
 # Front-end design skills on a CMS project (JS stacks get them by default)
 ai-config --project=. --design-skills

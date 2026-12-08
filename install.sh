@@ -173,6 +173,12 @@ if [[ -d "$SCRIPT_DIR/stacks" ]] || [[ -d "$SCRIPT_DIR/global-skills" ]] || [[ -
     "$SCRIPT_DIR/scripts/install-global-guard.sh" || echo -e "  ${YELLOW}○${NC} Global safety guard not installed (see the message above)"
   fi
 
+  # Status line with the prompt-cache hit rate, context size and cost. Only when no status line
+  # is configured yet: one you set up yourself is left alone (--force replaces it).
+  if [[ -x "$SCRIPT_DIR/scripts/install-statusline.sh" ]] && command -v jq >/dev/null 2>&1; then
+    "$SCRIPT_DIR/scripts/install-statusline.sh" || echo -e "  ${YELLOW}○${NC} Status line not installed (see the message above)"
+  fi
+
   # Install global CLAUDE.md (only if it doesn't exist)
   if [[ -f "$SCRIPT_DIR/global/CLAUDE.md" ]] && [[ ! -f "$CLAUDE_DIR/CLAUDE.md" ]]; then
     cp "$SCRIPT_DIR/global/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md"
