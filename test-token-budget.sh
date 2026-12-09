@@ -162,6 +162,85 @@ assert_eq "duplicate imports collapse to one reference" "1" "$(grep -cF -- '- `.
 assert_true "edits kept" grep -q 'KEEP-NOTES' "$p/CLAUDE.md"
 
 # ============================================================================
+echo -e "\n${CYAN}=== lean-context caps command output, never a value the developer set ===${NC}\n"
+# ============================================================================
+
+bash_cap() { jq -r '.bashOutputMaxChars // empty' "$1/.claude/settings.local.json"; }
+set_bash_cap() {
+  jq --argjson n "$2" '.bashOutputMaxChars = $n' "$1/.claude/settings.local.json" > "$1/s.json" \
+    && mv "$1/s.json" "$1/.claude/settings.local.json"
+}
+
+p=$(make_next_project)
+run "$p" --force --no-superpowers
+assert_eq "deploy sets bashOutputMaxChars" "15000" "$(bash_cap "$p")"
+set_bash_cap "$p" 50000
+run "$p" --refresh --no-superpowers
+assert_eq "refresh keeps the developer's own limit" "50000" "$(bash_cap "$p")"
+printf '[options]\nlean-context = false\n' > "$p/ai-config.conf"
+run "$p" --refresh --no-superpowers
+assert_eq "lean-context = false leaves the developer's own limit" "50000" "$(bash_cap "$p")"
+
+p=$(make_next_project)
+run "$p" --force --no-superpowers
+printf '[options]\nlean-context = false\n' > "$p/ai-config.conf"
+run "$p" --refresh --no-superpowers
+assert_eq "lean-context = false removes ai-config's limit" "" "$(bash_cap "$p")"
+run "$p" --refresh --no-superpowers
+assert_eq "and it stays off" "" "$(bash_cap "$p")"
+
+p=$(make_next_project)
+run "$p" --force --no-superpowers --no-lean-context
+assert_eq "--no-lean-context sets nothing" "" "$(bash_cap "$p")"
+
+p=$(make_next_project)
+run "$p" --force --no-superpowers
+run "$p" --uninstall
+assert_eq "--uninstall withdraws ai-config's limit" "" "$(bash_cap "$p")"
+p=$(make_next_project)
+run "$p" --force --no-superpowers
+set_bash_cap "$p" 50000
+run "$p" --uninstall
+assert_eq "--uninstall keeps the developer's own limit" "50000" "$(bash_cap "$p")"
+
+# ============================================================================
+echo -e "\n${CYAN}=== --doctor reports the per-request token budget ===${NC}\n"
+# ============================================================================
+
+doctor() { "$SETUP_SCRIPT" --doctor --project="$1" 2>&1; }
+
+p=$(make_next_project)
+run "$p" --force --no-superpowers
+out=$(doctor "$p")
+assert_true "doctor reports the estimate" grep -q 'Per-request context from this project: ~[0-9]* tokens of 10000' <<< "$out"
+assert_false "a fresh project is within the default budget" grep -q 'over the 10000-token budget' <<< "$out"
+
+printf '[options]\ntoken-budget = 100\n' > "$p/ai-config.conf"
+out=$(doctor "$p")
+assert_true "token-budget = 100 warns" grep -q 'over the 100-token budget' <<< "$out"
+
+big_rule="$p/.claude/rules/unscoped-notes.md"
+printf -- '- note\n%.0s' $(seq 1 2000) > "$big_rule"
+printf '[options]\ntoken-budget = 3000\n' > "$p/ai-config.conf"
+before=$(doctor "$p" | sed -n 's/.*rules without paths: ~\([0-9]*\).*/\1/p')
+rm "$big_rule"
+after=$(doctor "$p" | sed -n 's/.*rules without paths: ~\([0-9]*\).*/\1/p')
+assert_true "an unscoped rule counts toward the budget" test "$before" -gt "$((after + 3000))"
+
+printf '[options]\ntoken-budget = lots\n' > "$p/ai-config.conf"
+assert_true "a malformed token-budget is reported" grep -q "token-budget = 'lots' is not a whole number" <<< "$(doctor "$p")"
+
+rm "$p/ai-config.conf"
+jq '.env.ENABLE_TOOL_SEARCH = "false"' "$p/.claude/settings.local.json" > "$p/s.json" \
+  && mv "$p/s.json" "$p/.claude/settings.local.json"
+assert_true "ENABLE_TOOL_SEARCH=false warns" grep -q 'ENABLE_TOOL_SEARCH=false' <<< "$(doctor "$p")"
+
+printf '[options]\nlean-context = false\ntoken-budget = 12000\n' > "$p/ai-config.conf"
+"$SETUP_SCRIPT" --save-policy --project="$p" >/dev/null 2>&1
+assert_true "--save-policy keeps lean-context = false" grep -qx 'lean-context = false' "$p/ai-config.conf"
+assert_true "--save-policy keeps token-budget" grep -qx 'token-budget = 12000' "$p/ai-config.conf"
+
+# ============================================================================
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]
