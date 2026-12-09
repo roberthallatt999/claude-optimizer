@@ -70,6 +70,8 @@ run.
 | `eager-libraries = true` | `--eager-libraries` |
 | `engineering-practices = false` | `--no-engineering-practices` |
 | `response-style = false` | `--no-response-style` |
+| `lean-context = false` | `--no-lean-context` |
+| `token-budget = 12000` | `--doctor` warns when what this project loads into every request is over this many tokens (estimated). Default 10000 |
 | `claudeignore = false` | `--no-claudeignore` |
 | `skip-vscode = true` | `--skip-vscode` |
 | `design-skills = true` | `--design-skills` (`false` turns them off) |

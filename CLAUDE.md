@@ -240,6 +240,23 @@ readable text such as `(brand green: not set)` rather than a fake value.
 
 ## Recent Changes
 
+- **Token budget check; long command output kept out of the conversation** — Claude Code caches
+  the fixed part of each request (system prompt, `CLAUDE.md`, tool and skill listings), so after
+  the first request it costs about a tenth of the input price; what grows cost is output re-sent
+  on every later request. Two changes. `lean-context` (on by default) sets `bashOutputMaxChars`
+  to 15000 in `settings.local.json`, half Claude Code's default; longer output goes to a file
+  with a 2,000-character preview, which Claude reads as needed. Only set when the project has no
+  value; `lean-context = false` / `--no-lean-context` removes it only while it is still 15000;
+  `--uninstall` withdraws it the same way. Not lower: Claude Code reads PATH back through the same
+  limit. Every run and `--doctor` (`check_token_budget`) estimates what a project loads into every
+  request (`CLAUDE.md`/`CLAUDE.local.md` and their `@imports`, rules without `paths:`, skill, agent
+  and command name/description lines; 4 bytes ≈ 1 token) and warns over `token-budget` (default
+  10000; CPS sites measured 7.1–8.7k, the EE ones carry a 1.5k shared stack import). It also warns
+  when `ENABLE_TOOL_SEARCH=false` turns off Claude Code's deferred MCP tool loading. Researched and
+  not done: `ENABLE_TOOL_SEARCH` (already on by default), a one-hour cache TTL (subscription
+  sessions already get it), lowering `MAX_MCP_OUTPUT_TOKENS` (what happens past the limit isn't
+  documented), and output-trimming hooks (risk of hiding the error line). Tests:
+  `test-token-budget.sh` (43).
 - **Updates that keep site-specific text** — adopting staged updates with `--apply-pending` replaced
   every edited file wholesale. In the fleet rollout that would have swapped site-written security
   reviewers (obscured admin paths, a site's one public endpoint) for the generic one. Now:

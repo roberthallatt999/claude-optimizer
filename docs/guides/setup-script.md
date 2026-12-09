@@ -71,6 +71,13 @@ The safety rules are always on. These options add to them.
 | `--no-response-style` | Leave out the "keep answers short" section of `CLAUDE.md` |
 | `--no-engineering-practices` | Leave out the coding-practices section and rule |
 | `--eager-libraries` | Load every library note into every session. Costs more; normally they're read only when needed |
+| `--no-lean-context` | Don't limit command output. By default, output over 15,000 characters is saved to a file Claude can read, instead of staying in the conversation (`bashOutputMaxChars`). A limit you set yourself is never changed |
+
+Every run, and `--doctor`, estimates what the project loads into every request: `CLAUDE.md`
+and its `@imports`, rules without `paths:`, and each skill, agent and command's name and
+description. It warns over 10,000 tokens (CPS sites run 7,000–9,000); change the limit with
+`token-budget = N` in `ai-config.conf`. It also warns if `ENABLE_TOOL_SEARCH=false` makes every
+MCP tool load on every request.
 
 ## Workflow skills
 
