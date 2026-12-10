@@ -6,6 +6,6 @@
   "dependencies": {
     "chokidar": "^3.5.3",
     "express": "^4.22.3",
-    "ws": "^8.21.0"
+    "ws": "^8.23.0"
   }
 }
