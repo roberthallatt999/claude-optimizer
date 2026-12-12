@@ -8,7 +8,8 @@ stay small, plain and checkable. Detail and per-stack examples:
 **How to work**
 
 - **Think first.** State assumptions. If a request has more than one reading, or a simpler
-  approach exists, say so before coding. If something is unclear, ask.
+  approach exists, say so before coding. If something is unclear and the code doesn't settle
+  it, ask.
 - **Read before you write.** Read the file, its caller and the shared helpers before adding
   code. Match the codebase's conventions even where you'd choose differently; raise a
   convention you think is harmful separately. When two patterns conflict, pick one (the

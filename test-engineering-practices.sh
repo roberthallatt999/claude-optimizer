@@ -112,6 +112,20 @@ rm -f "$p/$RULE"
 deploy "$p" --refresh
 assert_false "a rule deleted on purpose (in the manifest) stays deleted" test -f "$p/$RULE"
 
+# The framework table shows only this stack's columns (Minto trimmed it by hand).
+p=$(make_nuxt_project)
+deploy "$p"
+assert_eq "JS stack: table has Need + JS frameworks" "| Need | JS frameworks |" "$(grep '^| Need' "$p/$RULE")"
+assert_false "JS stack: no Laravel examples" grep -q 'Fortify' "$p/$RULE"
+assert_false "JS stack: marker removed" grep -q 'STACK COLUMNS' "$p/$RULE"
+assert_true "memory rule keeps the MEMORY.md format outside OKF mode" grep -q '^## Decision Log' "$p/.claude/rules/memory-management.md"
+c=$(mktemp -d); PROJECTS+=("$c"); mkdir -p "$c/config"; touch "$c/craft"
+echo '{"require":{"craftcms/cms":"^5.0"}}' > "$c/composer.json"
+deploy "$c" --stack=craftcms
+assert_eq "Craft: table has Need + Craft CMS" "| Need | Craft CMS |" "$(grep '^| Need' "$c/$RULE")"
+assert_true "Craft: a backticked | stays inside its cell" grep -qF '| Twig auto-escape (no `|raw` on user data) |' "$c/$RULE"
+assert_false "Craft: rows with nothing for this stack are dropped" grep -q '^| Client-side state' "$c/$RULE"
+
 # ============================================================================
 echo -e "\n${CYAN}=== Opt-out ===${NC}\n"
 # ============================================================================
