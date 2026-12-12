@@ -34,7 +34,7 @@ Scan for templates:
 
 ### 3. Frontend Build Tools & Framework Detection
 
-**IMPORTANT: Detect what's actually in use, then remove what's not.**
+**Detect what's actually in use, then remove what's not.**
 
 Check for:
 - **Tailwind CSS**: `tailwind.config.js` exists?

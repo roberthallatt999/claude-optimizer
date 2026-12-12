@@ -42,7 +42,7 @@ Detect architecture:
 
 ### 3. Configuration Files & Framework Detection
 
-**IMPORTANT: Detect what's actually in use, then remove what's not.**
+**Detect what's actually in use, then remove what's not.**
 
 Check for:
 - `frontend/astro.config.mjs` — Astro integrations

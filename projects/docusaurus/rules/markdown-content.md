@@ -7,8 +7,6 @@ paths:
 
 # Markdown Content Rules (Docusaurus)
 
-These rules MUST be followed when writing Markdown content for Docusaurus.
-
 ## Frontmatter
 
 ### Required Metadata

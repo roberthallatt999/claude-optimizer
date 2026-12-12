@@ -5,14 +5,12 @@ paths:
 
 # Accessibility Rules (WCAG 2.1 AA Compliance)
 
-These rules MUST be followed to ensure the {{PROJECT_NAME}} website is accessible to all users.
-
 ## Semantic HTML
 
 ### Use Proper HTML Elements
-- ✅ ALWAYS use semantic HTML5 elements
+- ✅ Use semantic HTML5 elements
 - ✅ Use `<nav>`, `<main>`, `<article>`, `<section>`, `<aside>`, `<header>`, `<footer>`
-- ❌ NEVER use `<div>` when a semantic element is appropriate
+- ❌ Don't use `<div>` when a semantic element is appropriate
 
 **Correct:**
 ```html
@@ -52,10 +50,10 @@ These rules MUST be followed to ensure the {{PROJECT_NAME}} website is accessibl
 ```
 
 ### Heading Hierarchy
-- ✅ ALWAYS maintain proper heading hierarchy
+- ✅ Maintain proper heading hierarchy
 - ✅ One `<h1>` per page
 - ✅ Don't skip heading levels (h1 → h2 → h3, NOT h1 → h3)
-- ❌ NEVER use headings for styling only
+- ❌ Don't use headings for styling only
 
 **Correct:**
 ```html
@@ -76,10 +74,10 @@ These rules MUST be followed to ensure the {{PROJECT_NAME}} website is accessibl
 ## Images and Media
 
 ### Alt Text
-- ✅ ALWAYS provide `alt` attributes on images
+- ✅ Provide `alt` attributes on images
 - ✅ Describe the content/function, not the file
 - ✅ Use empty alt (`alt=""`) for decorative images
-- ❌ NEVER omit alt attribute
+- ❌ Don't omit alt attribute
 
 **Content Images:**
 ```html
@@ -141,7 +139,7 @@ These rules MUST be followed to ensure the {{PROJECT_NAME}} website is accessibl
 ## Links and Buttons
 
 ### Link Text
-- ✅ Link text MUST describe the destination
+- ✅ Link text must describe the destination
 - ✅ Avoid generic text like "click here" or "read more"
 - ✅ Make links distinguishable (underline, color, context)
 
@@ -165,7 +163,7 @@ These rules MUST be followed to ensure the {{PROJECT_NAME}} website is accessibl
 ### Buttons vs Links
 - ✅ Use `<button>` for actions (open modal, submit form, toggle)
 - ✅ Use `<a>` for navigation (go to another page)
-- ❌ NEVER use a link styled as a button for actions
+- ❌ Don't use a link styled as a button for actions
 
 **Button (Action):**
 ```html
@@ -191,7 +189,7 @@ These rules MUST be followed to ensure the {{PROJECT_NAME}} website is accessibl
 ## Forms
 
 ### Label Association
-- ✅ ALWAYS associate labels with inputs using `for` attribute
+- ✅ Associate labels with inputs using `for` attribute
 - ✅ Provide visible labels (not just placeholder)
 - ✅ Group related inputs with `<fieldset>` and `<legend>`
 
@@ -278,9 +276,9 @@ These rules MUST be followed to ensure the {{PROJECT_NAME}} website is accessibl
 ## Keyboard Navigation
 
 ### Focus Indicators
-- ✅ ALWAYS provide visible focus indicators
+- ✅ Provide visible focus indicators
 - ✅ Use Tailwind's focus utilities
-- ❌ NEVER remove focus outlines without replacement
+- ❌ Don't remove focus outlines without replacement
 
 **Correct:**
 ```html
@@ -307,7 +305,7 @@ These rules MUST be followed to ensure the {{PROJECT_NAME}} website is accessibl
 - ✅ Ensure logical tab order matches visual order
 - ✅ Use `tabindex="0"` to add elements to tab order
 - ✅ Use `tabindex="-1"` to remove from tab order (programmatically focusable)
-- ❌ NEVER use positive tabindex values (1, 2, 3...)
+- ❌ Don't use positive tabindex values (1, 2, 3...)
 
 **Custom Interactive Element:**
 ```html
@@ -396,7 +394,7 @@ Use tools like:
 ### When to Use ARIA
 - ✅ Use ARIA when native HTML doesn't provide needed semantics
 - ✅ First rule of ARIA: Don't use ARIA if HTML can do it
-- ❌ NEVER use ARIA to fix poorly structured HTML
+- ❌ Don't use ARIA to fix poorly structured HTML
 
 ### Common ARIA Attributes
 
@@ -459,7 +457,7 @@ Use tools like:
 
 ### Role Attribute
 - ✅ Use `role` when native HTML semantics aren't sufficient
-- ❌ NEVER override native HTML roles
+- ❌ Don't override native HTML roles
 
 **Custom Interactive Elements:**
 ```html

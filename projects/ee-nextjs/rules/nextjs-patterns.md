@@ -6,8 +6,6 @@ paths:
 
 # Next.js App Router Patterns (Headless CMS)
 
-These rules MUST be followed when developing the Next.js frontend for headless ExpressionEngine.
-
 ## App Router Structure
 
 ### File Conventions
@@ -16,7 +14,7 @@ These rules MUST be followed when developing the Next.js frontend for headless E
 - Use `layout.tsx` for shared layouts
 - Use `loading.tsx` for loading states
 - Use `error.tsx` for error handling
-- NEVER mix Pages Router and App Router
+- Don't mix Pages Router and App Router
 
 **Correct Structure:**
 ```

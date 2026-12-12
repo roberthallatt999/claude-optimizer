@@ -8,16 +8,14 @@ paths:
 
 # Performance Optimization Rules
 
-These rules MUST be followed to ensure optimal performance for the {{PROJECT_NAME}} website.
-
 ## Database and Caching
 
 ### Stash Caching Strategy
-- ✅ ALWAYS cache navigation components
-- ✅ ALWAYS cache channel:entries queries
-- ✅ ALWAYS cache Structure:nav calls
+- ✅ Cache navigation components
+- ✅ Cache channel:entries queries
+- ✅ Cache Structure:nav calls
 - ✅ Cache expensive computations
-- ❌ NEVER run database queries without caching
+- ❌ Don't run database queries without caching
 
 **Navigation (Critical - Cache Static):**
 ```html
@@ -40,7 +38,7 @@ These rules MUST be followed to ensure optimal performance for the {{PROJECT_NAM
 - ✅ Use `scope="site"` for content shared by all visitors
 - ✅ Use `scope="user"` for user-specific content
 - ✅ Use `scope="local"` for temporary page-build data
-- ❌ NEVER use wrong scope (causes cache pollution)
+- ❌ Don't use wrong scope (causes cache pollution)
 
 **Scope Examples:**
 ```html
@@ -67,7 +65,7 @@ These rules MUST be followed to ensure optimal performance for the {{PROJECT_NAM
 ### TTL (Time To Live) Guidelines
 - ✅ Use appropriate TTL based on update frequency
 - ✅ Set TTL in seconds
-- ❌ NEVER cache without TTL unless using `static="yes"`
+- ❌ Don't cache without TTL unless using `static="yes"`
 
 **TTL Reference:**
 ```html
@@ -88,8 +86,8 @@ These rules MUST be followed to ensure optimal performance for the {{PROJECT_NAM
 - ✅ Use `limit` parameter to restrict results
 - ✅ Specify exact fields needed (avoid `*`)
 - ✅ Use appropriate channel parameters
-- ❌ NEVER run unlimited queries
-- ❌ NEVER nest channel:entries tags
+- ❌ Don't run unlimited queries
+- ❌ Don't nest channel:entries tags
 
 **Correct Query:**
 ```html
@@ -123,7 +121,7 @@ These rules MUST be followed to ensure optimal performance for the {{PROJECT_NAM
 - ✅ Run `npm run build` before deployment
 - ✅ Minify and purge unused CSS
 - ✅ Use Tailwind's PurgeCSS configuration
-- ❌ NEVER deploy unminified CSS
+- ❌ Don't deploy unminified CSS
 
 **Build Commands:**
 ```bash
@@ -139,7 +137,7 @@ npm run build
 - ✅ Use appropriate image formats (WebP, JPEG, PNG)
 - ✅ Implement lazy loading for below-fold images
 - ✅ Use responsive images with srcset
-- ❌ NEVER upload uncompressed images
+- ❌ Don't upload uncompressed images
 
 **Lazy Loading:**
 ```html
@@ -170,7 +168,7 @@ npm run build
 - ✅ Load Alpine.js from CDN with defer attribute
 - ✅ Minimize custom JavaScript
 - ✅ Use Alpine.js for interactivity (no heavy frameworks)
-- ❌ NEVER block page rendering with JavaScript
+- ❌ Don't block page rendering with JavaScript
 
 **Script Loading:**
 ```html
@@ -185,7 +183,7 @@ npm run build
 - ✅ Use `font-display: swap` for Google Fonts
 - ✅ Preconnect to font origins
 - ✅ Load fonts asynchronously
-- ❌ NEVER block rendering with font loading
+- ❌ Don't block rendering with font loading
 
 **Font Loading:**
 ```html
@@ -204,7 +202,7 @@ npm run build
 ### Avoid Nested Queries
 - ✅ Use relationships and joins instead of nesting
 - ✅ Fetch data once and reuse
-- ❌ NEVER nest channel:entries tags
+- ❌ Don't nest channel:entries tags
 
 **❌ INCORRECT (Nested Queries - Very Slow):**
 ```html
@@ -230,7 +228,7 @@ npm run build
 - ✅ Cache parsed templates with Stash
 - ✅ Use early parsing for conditionals when possible
 - ✅ Minimize template embeds (max 2 levels)
-- ❌ NEVER create deep embed chains
+- ❌ Don't create deep embed chains
 
 ### Reduce HTTP Requests
 - ✅ Combine CSS files
@@ -372,7 +370,7 @@ npm run build
 
 ## Anti-Patterns to Avoid
 
-### ❌ NEVER Do These:
+### ❌ Avoid
 
 1. **No caching on navigation**
    ```html

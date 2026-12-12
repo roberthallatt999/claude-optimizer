@@ -6,8 +6,6 @@ paths:
 
 # Nuxt 3 Patterns and Best Practices
 
-These rules MUST be followed when developing with Nuxt 3.
-
 ## Component Structure
 
 ### Script Setup
@@ -44,7 +42,7 @@ const { data } = await useFetch('/api/data');
 ### useFetch and useAsyncData
 - Use `useFetch` for simple API calls
 - Use `useAsyncData` for complex data fetching logic
-- NEVER use `$fetch` in components directly (causes double fetching in SSR)
+- Don't use `$fetch` in components directly (causes double fetching in SSR)
 
 ```vue
 <script setup lang="ts">

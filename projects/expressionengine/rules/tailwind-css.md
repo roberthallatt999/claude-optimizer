@@ -6,8 +6,6 @@ paths:
 
 # Tailwind CSS Rules
 
-These rules MUST be followed when writing Tailwind CSS classes for the {{PROJECT_NAME}} website.
-
 ## Brand Color System
 
 ### Official Brand Colors
@@ -17,11 +15,11 @@ These rules MUST be followed when writing Tailwind CSS classes for the {{PROJECT
 - ✅ `brand-light-green` ({{BRAND_LIGHT_GREEN}}) - Light accents, hover states
 
 ### Color Usage Rules
-- ✅ ALWAYS use brand colors for primary UI elements
+- ✅ Use brand colors for primary UI elements
 - ✅ Use `text-gray-*` for body text (gray-800, gray-700, gray-600)
 - ✅ Use `bg-white` and `bg-gray-*` for backgrounds
-- ❌ NEVER use arbitrary color values (text-[#abc123])
-- ❌ NEVER use default Tailwind colors (green-500, blue-500) for brand elements
+- ❌ Don't use arbitrary color values (text-[#abc123])
+- ❌ Don't use default Tailwind colors (green-500, blue-500) for brand elements
 
 ### Correct Color Application
 
@@ -66,10 +64,10 @@ These rules MUST be followed when writing Tailwind CSS classes for the {{PROJECT
 ## Responsive Design (Mobile-First)
 
 ### Breakpoint Usage
-- ✅ ALWAYS start with mobile styles (no prefix)
+- ✅ Start with mobile styles (no prefix)
 - ✅ Add responsive variants progressively: `sm:`, `md:`, `lg:`, `xl:`
 - ✅ Test at all breakpoints: mobile (base), tablet (md:), desktop (lg:)
-- ❌ NEVER write desktop-first styles
+- ❌ Don't write desktop-first styles
 
 ### Breakpoints
 - Base: < 640px (mobile)
@@ -119,7 +117,7 @@ These rules MUST be followed when writing Tailwind CSS classes for the {{PROJECT
 ## Container and Spacing
 
 ### Container Pattern
-- ✅ ALWAYS use `container mx-auto px-4` for main content
+- ✅ Use `container mx-auto px-4` for main content
 - ✅ Use `max-w-*` classes for content width limits
 - ✅ Use consistent padding: `px-4` for mobile, `px-6` for larger screens
 
@@ -135,7 +133,7 @@ These rules MUST be followed when writing Tailwind CSS classes for the {{PROJECT
 ### Spacing Scale
 - ✅ Use Tailwind's spacing scale: `px-4`, `py-8`, `gap-6`
 - ✅ Maintain consistent spacing throughout the site
-- ❌ NEVER use arbitrary values: `p-[17px]`
+- ❌ Don't use arbitrary values: `p-[17px]`
 
 **Standard Spacing:**
 - Small gaps: `gap-2`, `gap-4`
@@ -147,9 +145,9 @@ These rules MUST be followed when writing Tailwind CSS classes for the {{PROJECT
 ## Typography
 
 ### Font Family
-- ✅ ALWAYS use `font-sans` for body text
+- ✅ Use `font-sans` for body text
 - ✅ System font stack is configured in tailwind.config.js
-- ❌ NEVER use `font-serif`, `font-mono` unless specifically required
+- ❌ Don't use `font-serif`, `font-mono` unless specifically required
 
 ### Text Sizing
 - ✅ Use responsive text sizes
@@ -184,7 +182,7 @@ These rules MUST be followed when writing Tailwind CSS classes for the {{PROJECT
 ## Layout Patterns
 
 ### Grid Layouts
-- ✅ ALWAYS start with single column on mobile
+- ✅ Start with single column on mobile
 - ✅ Add columns progressively at larger breakpoints
 
 **2-Column:**
@@ -317,7 +315,7 @@ These rules MUST be followed when writing Tailwind CSS classes for the {{PROJECT
 - Full: `rounded-full` (circle/pill)
 
 ### Transitions
-- ✅ ALWAYS add transitions to interactive elements
+- ✅ Add transitions to interactive elements
 - ✅ Use `transition-colors` for color changes
 - ✅ Use `transition-shadow` for shadow changes
 - ✅ Use `transition-all` sparingly (performance)
@@ -354,7 +352,7 @@ These rules MUST be followed when writing Tailwind CSS classes for the {{PROJECT
 
 ## Anti-Patterns to Avoid
 
-### ❌ NEVER Do These:
+### ❌ Avoid
 1. **Arbitrary values** - Use Tailwind's scale
    ```html
    ❌ class="p-[17px] text-[#abc123]"

@@ -6,15 +6,13 @@ paths:
 
 # Craft CMS Twig Template Rules
 
-These rules MUST be followed when writing Twig templates for Craft CMS projects.
-
 ## Template Structure
 
 ### Template Organization
 - ✅ Use `_layouts/` for base templates
 - ✅ Use `_partials/` or `_includes/` for reusable components
 - ✅ Use `_components/` for complex reusable blocks
-- ❌ NEVER duplicate template code
+- ❌ Don't duplicate template code
 
 **Directory Structure:**
 ```
@@ -35,7 +33,7 @@ templates/
 ## Template Inheritance
 
 ### Extending Layouts
-- ✅ ALWAYS extend from a base layout
+- ✅ Extend from a base layout
 - ✅ Use blocks for content areas
 - ✅ Keep layouts DRY (Don't Repeat Yourself)
 
@@ -185,10 +183,10 @@ templates/
 ## Assets
 
 ### Working with Images
-- ✅ ALWAYS use transforms for images
+- ✅ Use transforms for images
 - ✅ Provide alt text
 - ✅ Check if asset exists
-- ❌ NEVER use original large images
+- ❌ Don't use original large images
 
 **Correct:**
 ```twig
@@ -238,7 +236,7 @@ templates/
 ### Template Logic
 - ✅ Use Twig conditionals for logic
 - ✅ Keep logic simple in templates
-- ❌ NEVER put complex business logic in templates
+- ❌ Don't put complex business logic in templates
 
 **Correct:**
 ```twig

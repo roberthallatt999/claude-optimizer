@@ -6,17 +6,15 @@ paths:
 
 # Tailwind CSS Rules (React/TSX)
 
-These rules MUST be followed when writing Tailwind CSS classes in React/TSX components.
-
 ## Brand Color System
 
 ### Using Brand Colors
-- ALWAYS check project's `tailwind.config.ts` for brand colors
+- Check project's `tailwind.config.ts` for brand colors
 - Use brand color names defined in the config
 - Use `text-gray-*` for body text (gray-800, gray-700, gray-600)
 - Use `bg-white` and `bg-gray-*` for backgrounds
-- NEVER use arbitrary color values (text-[#abc123])
-- NEVER use default Tailwind colors for brand elements
+- Don't use arbitrary color values (text-[#abc123])
+- Don't use default Tailwind colors for brand elements
 
 ### Check tailwind.config.ts
 ```typescript
@@ -49,10 +47,10 @@ const config: Config = {
 ## Responsive Design (Mobile-First)
 
 ### Breakpoint Rules
-- ALWAYS write mobile styles first (no prefix)
+- Write mobile styles first (no prefix)
 - Use `sm:`, `md:`, `lg:`, `xl:` for larger screens
 - Test on mobile devices
-- NEVER write desktop-first styles
+- Don't write desktop-first styles
 
 **Correct:**
 ```tsx
@@ -72,7 +70,7 @@ const config: Config = {
 - Use Tailwind's spacing scale (0, 1, 2, 4, 6, 8, 12, 16, 20, 24...)
 - Use `space-y-*` for vertical spacing between children
 - Use `gap-*` for flexbox/grid spacing
-- NEVER use arbitrary values unless absolutely necessary
+- Don't use arbitrary values unless absolutely necessary
 
 **Correct:**
 ```tsx
@@ -95,7 +93,7 @@ const config: Config = {
 ### Font Size and Line Height
 - Use Tailwind's text size classes (text-sm, text-base, text-lg, etc.)
 - Use `prose` class for rich text content from CMS
-- NEVER manually set font sizes with arbitrary values
+- Don't manually set font sizes with arbitrary values
 
 **Correct:**
 ```tsx
@@ -200,7 +198,7 @@ const config: Config = {
 
 ### Avoiding Bloat
 - Use `@apply` sparingly (prefer utility classes in components)
-- NEVER create unnecessary custom CSS
+- Don't create unnecessary custom CSS
 - Use `cn()` or `clsx()` for conditional classes
 
 ```tsx
@@ -218,9 +216,9 @@ import { cn } from '@/lib/utils';
 ## Accessibility with Tailwind
 
 ### Focus States
-- ALWAYS include visible focus states
+- Include visible focus states
 - Use `focus:ring-*` for focus indicators
-- NEVER use `focus:outline-none` without replacement
+- Don't use `focus:outline-none` without replacement
 
 ```tsx
 <button className="bg-brand-primary text-white px-6 py-3 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary focus:ring-offset-2">

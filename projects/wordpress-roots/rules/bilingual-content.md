@@ -6,15 +6,13 @@ paths:
 
 # Bilingual Content Rules (English/French)
 
-These rules MUST be followed to ensure proper bilingual support for English and French content.
-
 ## Template Structure
 
 ### Conditional Language Blocks
-- ✅ ALWAYS provide both English AND French versions
+- ✅ Provide both English AND French versions
 - ✅ Use `{if lang == 'en'}` and `{if:else}` structure
 - ✅ Maintain identical HTML structure in both languages
-- ❌ NEVER provide only one language version
+- ❌ Don't provide only one language version
 
 **Correct:**
 ```html
@@ -37,7 +35,7 @@ These rules MUST be followed to ensure proper bilingual support for English and 
 ```
 
 ### Page Metadata
-- ✅ ALWAYS provide translated meta tags
+- ✅ Provide translated meta tags
 - ✅ Translate page titles
 - ✅ Translate meta descriptions
 - ✅ Set correct lang attribute on HTML tag
@@ -65,7 +63,7 @@ These rules MUST be followed to ensure proper bilingual support for English and 
 - ✅ Translate ALL visible text
 - ✅ Maintain meaning and tone across languages
 - ✅ Use proper French grammar and accents
-- ❌ NEVER use machine translation without review
+- ❌ Don't use machine translation without review
 
 **English to French Guidelines:**
 - Use proper French accents: é, è, ê, à, ç, etc.
@@ -350,7 +348,7 @@ These rules MUST be followed to ensure proper bilingual support for English and 
 
 ## Anti-Patterns to Avoid
 
-### ❌ NEVER Do These:
+### ❌ Avoid
 
 1. **English-only content**
    ```html

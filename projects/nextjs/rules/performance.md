@@ -8,15 +8,13 @@ paths:
 
 # Next.js Performance Optimization
 
-These rules MUST be followed for optimal Next.js performance.
-
 ## Build Optimization
 
 ### Static Generation (SSG)
 - ✅ Use Static Generation whenever possible
 - ✅ Generate static pages at build time
 - ✅ Use ISR for semi-static content
-- ❌ NEVER use Server-Side Rendering unnecessarily
+- ❌ Don't use Server-Side Rendering unnecessarily
 
 **Static Pages:**
 ```typescript
@@ -148,7 +146,7 @@ const res = await fetch('https://api.example.com/posts', {
 ### Cumulative Layout Shift (CLS)
 - ✅ Always set width/height on images
 - ✅ Reserve space for dynamic content
-- ❌ NEVER inject content without reserved space
+- ❌ Don't inject content without reserved space
 
 ### First Input Delay (FID)
 - ✅ Minimize JavaScript execution time

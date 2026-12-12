@@ -241,7 +241,7 @@ model Post {
 1. **Single API layer** — all data goes through tRPC. No REST endpoints alongside tRPC.
 2. **Prisma = source of truth** — schema.prisma defines the data model, not TypeScript interfaces
 3. **env.js** — always import `env` from `@/env` to get type-safe, validated env vars
-4. **Server/Client boundary** — `src/server/` is NEVER bundled to the client
+4. **Server/Client boundary** — `src/server/` is never bundled to the client
 
 @.claude/libraries/react.md
 @.claude/libraries/typescript.md

@@ -6,15 +6,13 @@ paths:
 
 # Astro Patterns and Best Practices
 
-These rules MUST be followed when developing with Astro.
-
 ## Component Structure
 
 ### Astro Components
 - Use `.astro` files for all static/server-rendered components (default)
 - Keep frontmatter (`---`) focused on data fetching and props
 - Extract complex logic to `lib/` utility files
-- NEVER use framework components (React, Vue) when an Astro component suffices
+- Don't use framework components (React, Vue) when an Astro component suffices
 
 **Correct Astro Component:**
 ```astro
@@ -160,7 +158,7 @@ const { article } = Astro.props;
 - Use `client:visible` for below-the-fold interactive components
 - Use `client:idle` for above-the-fold interactive components
 - Use `client:load` only when immediate interactivity is critical
-- NEVER add client directives to components that don't need interactivity
+- Don't add client directives to components that don't need interactivity
 
 ```astro
 ---
@@ -283,7 +281,7 @@ export const collections = { blog };
 ## TypeScript
 
 ### Type Props
-- ALWAYS define `Props` interface in frontmatter
+- Define `Props` interface in frontmatter
 - Use TypeScript for all utility functions in `lib/`
 - Define types for Strapi API responses in `types/`
 

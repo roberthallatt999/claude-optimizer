@@ -8,16 +8,14 @@ paths:
 
 # Performance Optimization Rules
 
-These rules MUST be followed to ensure optimal performance for Craft CMS sites.
-
 ## Craft Caching
 
 ### Template Caching
-- ✅ ALWAYS use `{% cache %}` tags for expensive queries
+- ✅ Use `{% cache %}` tags for expensive queries
 - ✅ Cache navigation components
 - ✅ Cache repeated entry queries
 - ✅ Set appropriate cache duration
-- ❌ NEVER run database queries without caching when possible
+- ❌ Don't run database queries without caching when possible
 
 **Navigation Caching:**
 ```twig
@@ -58,9 +56,9 @@ These rules MUST be followed to ensure optimal performance for Craft CMS sites.
 ## Query Optimization
 
 ### Eager Loading
-- ✅ ALWAYS use `.with()` to eager load relations
+- ✅ Use `.with()` to eager load relations
 - ✅ Eager load assets, categories, and related entries
-- ❌ NEVER lazy load in loops (N+1 query problem)
+- ❌ Don't lazy load in loops (N+1 query problem)
 
 **Correct:**
 ```twig
@@ -102,9 +100,9 @@ These rules MUST be followed to ensure optimal performance for Craft CMS sites.
 ```
 
 ### Limit Query Results
-- ✅ ALWAYS use `.limit()` when you don't need all entries
+- ✅ Use `.limit()` when you don't need all entries
 - ✅ Use pagination for large datasets
-- ❌ NEVER load all entries if you only need a few
+- ❌ Don't load all entries if you only need a few
 
 **Correct:**
 ```twig
@@ -134,10 +132,10 @@ These rules MUST be followed to ensure optimal performance for Craft CMS sites.
 ## Asset Optimization
 
 ### Image Transforms
-- ✅ ALWAYS use image transforms for responsive images
+- ✅ Use image transforms for responsive images
 - ✅ Define transforms in config or use named transforms
 - ✅ Use appropriate file formats (WebP when possible)
-- ❌ NEVER serve full-resolution images
+- ❌ Don't serve full-resolution images
 
 **Correct:**
 ```twig
@@ -189,7 +187,7 @@ These rules MUST be followed to ensure optimal performance for Craft CMS sites.
 - ✅ Use specific fields in `.select()` when possible
 - ✅ Use `.one()` instead of `.all()` when fetching single entry
 - ✅ Use `.exists()` to check if entries exist
-- ❌ NEVER fetch full entries when you only need specific fields
+- ❌ Don't fetch full entries when you only need specific fields
 
 **Correct:**
 ```twig
@@ -238,7 +236,7 @@ These rules MUST be followed to ensure optimal performance for Craft CMS sites.
 - ✅ Minify CSS and JavaScript in production
 - ✅ Use `defer` or `async` for non-critical JavaScript
 - ✅ Inline critical CSS
-- ❌ NEVER load unnecessary libraries
+- ❌ Don't load unnecessary libraries
 
 **Correct:**
 ```twig
@@ -260,7 +258,7 @@ These rules MUST be followed to ensure optimal performance for Craft CMS sites.
 ### Efficient Matrix Queries
 - ✅ Eager load Matrix block relations
 - ✅ Limit Matrix blocks when possible
-- ❌ NEVER lazy load Matrix block relations in loops
+- ❌ Don't lazy load Matrix block relations in loops
 
 **Correct:**
 ```twig

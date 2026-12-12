@@ -44,7 +44,7 @@ Scan for:
 
 ### 4. Framework & Tool Detection
 
-**IMPORTANT: Detect what's actually in use, then remove what's not.**
+**Detect what's actually in use, then remove what's not.**
 
 Check for:
 - **Tailwind CSS**: `frontend/tailwind.config.ts` or `frontend/tailwind.config.js` exists?

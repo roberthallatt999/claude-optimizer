@@ -122,7 +122,7 @@ module.exports = {
 ```
 
 ### Environment Variable Security
-- Backend `.env` -- NEVER commit, NEVER expose to frontend
+- Backend `.env` -- never commit, never expose to frontend
 - Frontend `.env.local` -- only `NEXT_PUBLIC_` vars are client-accessible
 - Server-only secrets (API keys, DB creds) must NOT have `NEXT_PUBLIC_` prefix
 

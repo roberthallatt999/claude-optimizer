@@ -6,8 +6,6 @@ paths:
 
 # Tailwind CSS Rules
 
-These rules MUST be followed when writing styles with Tailwind CSS.
-
 ## Utility-First Approach
 - Prefer Tailwind utility classes over custom CSS
 - Use `@apply` sparingly (only for repeated complex patterns)

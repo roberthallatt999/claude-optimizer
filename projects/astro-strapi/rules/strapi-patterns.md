@@ -6,8 +6,6 @@ paths:
 
 # Strapi Patterns and Best Practices
 
-These rules MUST be followed when developing with Strapi.
-
 ## Content Types
 
 ### Structure
@@ -284,7 +282,7 @@ export default ({ env }) => ({
 1. Go to Settings > Users & Permissions > Roles
 2. Select "Public" role for unauthenticated access
 3. Enable `find` and `findOne` for content types the frontend needs
-4. NEVER enable `create`, `update`, or `delete` on the Public role
+4. Never enable `create`, `update`, or `delete` on the Public role
 5. Use API tokens for authenticated frontend access
 
 ## Database Configuration

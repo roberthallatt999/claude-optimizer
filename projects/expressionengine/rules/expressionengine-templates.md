@@ -5,15 +5,13 @@ paths:
 
 # ExpressionEngine Template Rules
 
-These rules MUST be followed when writing or modifying ExpressionEngine templates.
-
 ## File Organization
 
 ### Template Location
-- ✅ All templates MUST be in `/system/user/templates/{{TEMPLATE_GROUP}}/`
+- ✅ All templates must be in `/system/user/templates/{{TEMPLATE_GROUP}}/`
 - ✅ Organize by template groups (e.g., `home/`, `about/`, `resources/`)
 - ✅ Use lowercase kebab-case for template names: `about-us.html`, `resource-detail.html`
-- ❌ NEVER create templates outside the designated template group
+- ❌ Don't create templates outside the designated template group
 
 ### File Structure
 ```
@@ -33,7 +31,7 @@ These rules MUST be followed when writing or modifying ExpressionEngine template
 ## Indentation and Formatting
 
 ### Required Format
-- ✅ ALWAYS use 2-space indentation (NOT tabs)
+- ✅ Use 2-space indentation (NOT tabs)
 - ✅ One level of indentation per nesting level
 - ✅ Blank line between major sections
 - ✅ Consistent spacing around operators
@@ -52,10 +50,10 @@ These rules MUST be followed when writing or modifying ExpressionEngine template
 ## Tag Syntax
 
 ### Conditional Blocks
-- ✅ ALWAYS close conditional blocks with `{/if}`
+- ✅ Close conditional blocks with `{/if}`
 - ✅ Use spaces around operators: `lang == 'en'` NOT `lang=='en'`
 - ✅ Use `{if:else}` NOT `{else}`
-- ❌ NEVER nest more than 3 levels deep
+- ❌ Don't nest more than 3 levels deep
 
 **Correct:**
 ```
@@ -72,7 +70,7 @@ These rules MUST be followed when writing or modifying ExpressionEngine template
 ```
 
 ### Channel Entries
-- ✅ ALWAYS specify the channel parameter
+- ✅ Specify the channel parameter
 - ✅ Use meaningful variable names
 - ✅ Close all channel:entries tags
 - ✅ Cache with Stash when appropriate
@@ -97,22 +95,22 @@ These rules MUST be followed when writing or modifying ExpressionEngine template
 ## Stash Caching Rules
 
 ### When to Cache
-- ✅ ALWAYS cache navigation components
-- ✅ ALWAYS cache channel:entries queries
-- ✅ ALWAYS cache Structure:nav calls
+- ✅ Cache navigation components
+- ✅ Cache channel:entries queries
+- ✅ Cache Structure:nav calls
 - ✅ Cache any database-intensive operation
 
 ### Cache Scope Selection
 - ✅ Use `scope="site"` for content shared across all visitors
 - ✅ Use `scope="user"` for user-specific content
 - ✅ Use `scope="local"` for temporary page-build data
-- ❌ NEVER use the wrong scope (causes cache pollution)
+- ❌ Don't use the wrong scope (causes cache pollution)
 
 ### Static vs TTL Caching
-- ✅ Use `static="yes"` for content that NEVER changes (navigation)
+- ✅ Use `static="yes"` for content that never changes (navigation)
 - ✅ Use `ttl="86400"` (1 day) for content that changes daily
 - ✅ Use `ttl="3600"` (1 hour) for frequently updated content
-- ❌ NEVER cache without TTL unless using `static="yes"`
+- ❌ Don't cache without TTL unless using `static="yes"`
 
 **Navigation (static):**
 ```
@@ -142,7 +140,7 @@ These rules MUST be followed when writing or modifying ExpressionEngine template
 - ✅ Use snake_case for Stash variable names: `main_nav`, `page_title`
 - ✅ Use descriptive names: `featured_resources` NOT `fr`
 - ✅ Prefix partials with underscore: `_meta_tags`, `_header`
-- ❌ NEVER use single-letter or cryptic names
+- ❌ Don't use single-letter or cryptic names
 
 **Correct:**
 ```
@@ -187,7 +185,7 @@ These rules MUST be followed when writing or modifying ExpressionEngine template
 ## Structure Add-on
 
 ### Navigation Usage
-- ✅ ALWAYS cache Structure:nav calls
+- ✅ Cache Structure:nav calls
 - ✅ Specify `max_depth` parameter
 - ✅ Use `show_all_children` when needed
 - ✅ Use semantic HTML in navigation
@@ -208,15 +206,15 @@ These rules MUST be followed when writing or modifying ExpressionEngine template
 ## Performance Requirements
 
 ### Database Queries
-- ✅ ALWAYS wrap channel:entries in Stash caching
+- ✅ Wrap channel:entries in Stash caching
 - ✅ Limit query results appropriately
 - ✅ Use `limit` parameter to prevent runaway queries
-- ❌ NEVER nest channel:entries tags (massive performance hit)
+- ❌ Don't nest channel:entries tags (massive performance hit)
 
 ### Template Parsing
 - ✅ Use Stash to avoid re-parsing the same template multiple times
 - ✅ Set appropriate TTL values based on content update frequency
-- ❌ NEVER parse templates without caching considerations
+- ❌ Don't parse templates without caching considerations
 
 ## Embed Usage
 
@@ -224,7 +222,7 @@ These rules MUST be followed when writing or modifying ExpressionEngine template
 - ✅ Use embeds for reusable components: `{embed="_meta_tags"}`
 - ✅ Pass parameters to embeds: `{embed="_header" title="Home"}`
 - ✅ Prefix partial templates with underscore
-- ❌ NEVER create deep embed chains (max 2 levels)
+- ❌ Don't create deep embed chains (max 2 levels)
 
 **Correct:**
 ```
@@ -236,7 +234,7 @@ These rules MUST be followed when writing or modifying ExpressionEngine template
 
 ## Anti-Patterns to Avoid
 
-### ❌ NEVER Do These:
+### ❌ Avoid
 1. **Nested channel:entries** - Causes exponential database queries
 2. **Uncached navigation** - Runs on every page load
 3. **Missing cache scope** - Defaults to inefficient scope
