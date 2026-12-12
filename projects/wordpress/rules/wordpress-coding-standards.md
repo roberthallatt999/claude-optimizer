@@ -72,7 +72,7 @@ $args = [
 
 ## Security Rules
 
-### ALWAYS Escape Output
+### Escape Output
 ```php
 // HTML content
 echo esc_html($variable);
@@ -91,7 +91,7 @@ echo esc_html__('Text', 'textdomain');
 echo esc_attr__('Attribute', 'textdomain');
 ```
 
-### ALWAYS Sanitize Input
+### Sanitize Input
 ```php
 // Text fields
 $clean = sanitize_text_field($_POST['field']);
@@ -112,7 +112,7 @@ $clean = absint($_POST['number']);
 $clean = array_map('absint', $_POST['ids']);
 ```
 
-### ALWAYS Use Nonces
+### Use Nonces
 ```php
 // Creating nonce field in form
 wp_nonce_field('action_name', 'nonce_field_name');
@@ -126,14 +126,14 @@ if (!wp_verify_nonce($_POST['nonce_field_name'], 'action_name')) {
 check_ajax_referer('action_name', 'nonce');
 ```
 
-### ALWAYS Use Prepared Statements
+### Use Prepared Statements
 ```php
 global $wpdb;
 
-// NEVER do this
+// never do this
 $wpdb->query("SELECT * FROM table WHERE id = " . $_GET['id']); // BAD!
 
-// ALWAYS do this
+// always do this
 $wpdb->get_results(
     $wpdb->prepare(
         "SELECT * FROM {$wpdb->prefix}table WHERE id = %d",
@@ -142,7 +142,7 @@ $wpdb->get_results(
 );
 ```
 
-### ALWAYS Check Capabilities
+### Check Capabilities
 ```php
 if (!current_user_can('edit_posts')) {
     wp_die('You do not have permission to do this.');
@@ -183,7 +183,7 @@ while ($query->have_posts()) {
     $query->the_post();
     // ...
 }
-wp_reset_postdata(); // ALWAYS call this after custom queries
+wp_reset_postdata(); // always call this after custom queries
 ```
 
 ## Hook Priorities

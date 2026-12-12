@@ -39,7 +39,7 @@ This is an **Astro + Tina CMS** project. Tina is a Git-based headless CMS — co
 ├── astro.config.mjs               # Astro configuration
 ├── tina/
 │   ├── config.ts                  # Tina CMS schema + build config (EDIT THIS)
-│   └── __generated__/             # Auto-generated — NEVER edit
+│   └── __generated__/             # Auto-generated — never edit
 │       ├── client.ts              # Type-safe query client
 │       ├── types.ts               # TypeScript types for all collections
 │       └── queries.gql            # Generated GraphQL queries
@@ -78,7 +78,7 @@ npm install                         # Install dependencies
 # Development (always use tinacms dev wrapper — starts both Tina + Astro)
 npm run dev                         # tinacms dev -c "astro dev"
 
-# Production build (tinacms build MUST run before astro build)
+# Production build (tinacms build must run before astro build)
 npm run build                       # tinacms build && astro build
 npm run preview                     # Preview production build
 

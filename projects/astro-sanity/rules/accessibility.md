@@ -5,14 +5,12 @@ paths:
 
 # Accessibility Rules (WCAG 2.1 AA Compliance)
 
-These rules MUST be followed to ensure Astro + Sanity sites are accessible to all users.
-
 ## Semantic HTML
 
 ### Use Proper HTML Elements
-- ALWAYS use semantic HTML5 elements
+- Use semantic HTML5 elements
 - Use `<nav>`, `<main>`, `<article>`, `<section>`, `<aside>`, `<header>`, `<footer>`
-- NEVER use `<div>` when a semantic element is appropriate
+- Don't use `<div>` when a semantic element is appropriate
 
 **Correct:**
 ```astro
@@ -46,10 +44,10 @@ These rules MUST be followed to ensure Astro + Sanity sites are accessible to al
 ## Headings
 
 ### Proper Heading Hierarchy
-- ALWAYS maintain logical heading order (h1 -> h2 -> h3)
+- Maintain logical heading order (h1 -> h2 -> h3)
 - Use ONE h1 per page (typically the page title)
 - Don't skip heading levels
-- NEVER use headings for styling alone
+- Don't use headings for styling alone
 
 **Correct:**
 ```astro
@@ -69,10 +67,10 @@ These rules MUST be followed to ensure Astro + Sanity sites are accessible to al
 ## Images
 
 ### Alt Text Requirements
-- ALWAYS provide descriptive alt text for content images
+- Provide descriptive alt text for content images
 - Use empty alt="" for decorative images
 - Avoid "image of" or "picture of" in alt text
-- NEVER leave alt attribute missing for content images
+- Don't leave alt attribute missing for content images
 - Sanity image fields should always include an alt text field
 
 **Correct:**
@@ -94,11 +92,11 @@ import { urlFor } from '@/lib/sanity';
 ## Forms
 
 ### Form Accessibility
-- ALWAYS associate labels with inputs using `for` attribute
+- Associate labels with inputs using `for` attribute
 - Use `<fieldset>` and `<legend>` for related form groups
 - Provide clear error messages
 - Use `aria-describedby` for help text
-- NEVER use placeholder as a label
+- Don't use placeholder as a label
 
 **Correct:**
 ```astro
@@ -123,7 +121,7 @@ import { urlFor } from '@/lib/sanity';
 - Link text must describe the destination
 - Use descriptive text, not "click here" or "read more"
 - External links should indicate they open in new window
-- NEVER use generic link text
+- Don't use generic link text
 
 **Correct:**
 ```astro
@@ -146,7 +144,7 @@ import { urlFor } from '@/lib/sanity';
 - Normal text: 4.5:1 contrast ratio minimum
 - Large text (18pt+): 3:1 contrast ratio minimum
 - Test color combinations with a contrast checker
-- NEVER rely on color alone to convey information
+- Don't rely on color alone to convey information
 
 **Correct:**
 ```astro
@@ -163,10 +161,10 @@ import { urlFor } from '@/lib/sanity';
 ## Keyboard Navigation
 
 ### Focus Management
-- ALWAYS ensure all interactive elements are keyboard accessible
+- Ensure all interactive elements are keyboard accessible
 - Provide visible focus states
 - Maintain logical tab order
-- NEVER remove focus outlines without replacement
+- Don't remove focus outlines without replacement
 
 **Correct:**
 ```css
@@ -183,7 +181,7 @@ button:focus-visible {
 - Use ARIA when native HTML doesn't provide needed semantics
 - Use ARIA landmarks for navigation regions
 - Use `aria-label` for icon-only buttons
-- NEVER use ARIA when native HTML is sufficient
+- Don't use ARIA when native HTML is sufficient
 
 **Correct:**
 ```astro
@@ -206,7 +204,7 @@ button:focus-visible {
 ### Visually Hidden But Accessible
 - Use sr-only class for screen reader only text
 - Provide context for icon-only elements
-- NEVER use display:none or visibility:hidden for important content
+- Don't use display:none or visibility:hidden for important content
 
 **Tailwind sr-only class:**
 ```astro
@@ -219,10 +217,10 @@ button:focus-visible {
 ## Tables
 
 ### Accessible Data Tables
-- ALWAYS use `<th>` for headers with `scope` attribute
+- Use `<th>` for headers with `scope` attribute
 - Provide `<caption>` for table description
 - Use proper table structure
-- NEVER use tables for layout
+- Don't use tables for layout
 
 **Correct:**
 ```astro

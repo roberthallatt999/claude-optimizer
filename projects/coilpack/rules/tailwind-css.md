@@ -6,17 +6,15 @@ paths:
 
 # Tailwind CSS Rules
 
-These rules MUST be followed when writing Tailwind CSS classes for Craft CMS projects.
-
 ## Brand Color System
 
 ### Using Brand Colors
-- ✅ ALWAYS check project's `tailwind.config.js` for brand colors
+- ✅ Check project's `tailwind.config.js` for brand colors
 - ✅ Use brand color names defined in the config
 - ✅ Use `text-gray-*` for body text (gray-800, gray-700, gray-600)
 - ✅ Use `bg-white` and `bg-gray-*` for backgrounds
-- ❌ NEVER use arbitrary color values (text-[#abc123])
-- ❌ NEVER use default Tailwind colors for brand elements
+- ❌ Don't use arbitrary color values (text-[#abc123])
+- ❌ Don't use default Tailwind colors for brand elements
 
 ### Check tailwind.config.js
 ```javascript
@@ -47,10 +45,10 @@ module.exports = {
 ## Responsive Design (Mobile-First)
 
 ### Breakpoint Rules
-- ✅ ALWAYS write mobile styles first (no prefix)
+- ✅ Write mobile styles first (no prefix)
 - ✅ Use `sm:`, `md:`, `lg:`, `xl:` for larger screens
 - ✅ Test on mobile devices
-- ❌ NEVER write desktop-first styles
+- ❌ Don't write desktop-first styles
 
 **Correct:**
 ```twig
@@ -76,7 +74,7 @@ module.exports = {
 - ✅ Use Tailwind's spacing scale (0, 1, 2, 4, 6, 8, 12, 16, 20, 24...)
 - ✅ Use `space-y-*` for vertical spacing between children
 - ✅ Use `gap-*` for flexbox/grid spacing
-- ❌ NEVER use arbitrary values unless absolutely necessary
+- ❌ Don't use arbitrary values unless absolutely necessary
 
 **Correct:**
 ```twig
@@ -101,7 +99,7 @@ module.exports = {
 - ✅ Use Tailwind's text size classes (text-sm, text-base, text-lg, etc.)
 - ✅ Tailwind automatically sets appropriate line-height
 - ✅ Use `prose` class for rich text content
-- ❌ NEVER manually set font sizes with arbitrary values
+- ❌ Don't manually set font sizes with arbitrary values
 
 **Correct:**
 ```twig
@@ -195,7 +193,7 @@ module.exports = {
 - ✅ Purge unused styles in production (configured in tailwind.config.js)
 - ✅ Use `@apply` sparingly (prefer utility classes in templates)
 - ✅ Use JIT mode for faster builds
-- ❌ NEVER create unnecessary custom CSS
+- ❌ Don't create unnecessary custom CSS
 
 **tailwind.config.js:**
 ```javascript
@@ -224,9 +222,9 @@ module.exports = {
 ## Accessibility with Tailwind
 
 ### Focus States
-- ✅ ALWAYS include visible focus states
+- ✅ Include visible focus states
 - ✅ Use `focus:ring-*` for focus indicators
-- ❌ NEVER use `focus:outline-none` without replacement
+- ❌ Don't use `focus:outline-none` without replacement
 
 **Correct:**
 ```twig

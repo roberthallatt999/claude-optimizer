@@ -8,15 +8,13 @@ paths:
 
 # Performance Optimization
 
-These rules MUST be followed for optimal Astro + Strapi performance.
-
 ## Astro Performance
 
 ### Static Generation (SSG)
 - Use Static Generation by default — Astro's greatest strength
 - Generate all pages at build time when possible
 - Use SSR only for pages that require per-request data (previews, auth)
-- NEVER use SSR unnecessarily
+- Don't use SSR unnecessarily
 
 ```astro
 ---
@@ -38,7 +36,7 @@ const { data: articles } = await getArticles();
 - Add client directives only for interactive components
 - Use `client:visible` for below-fold interactive content
 - Use `client:idle` for above-fold interactive content
-- NEVER use `client:load` unless immediate interactivity is critical
+- Don't use `client:load` unless immediate interactivity is critical
 
 **Performance impact of client directives:**
 ```
@@ -155,9 +153,9 @@ const articles = await fetchStrapi('/articles', {
 ```
 
 ### Pagination
-- ALWAYS paginate list endpoints
+- Paginate list endpoints
 - Use reasonable page sizes (10-25 items)
-- NEVER fetch all records at once in production
+- Don't fetch all records at once in production
 
 ```typescript
 // Paginated fetch

@@ -6,8 +6,6 @@ paths:
 
 # Next.js Patterns and Best Practices
 
-These rules MUST be followed when developing with Next.js App Router (14+).
-
 ## App Router Structure
 
 ### File Conventions
@@ -16,7 +14,7 @@ These rules MUST be followed when developing with Next.js App Router (14+).
 - Use `layout.tsx` for shared layouts
 - Use `loading.tsx` for loading states
 - Use `error.tsx` for error handling
-- NEVER mix Pages Router and App Router
+- Don't mix Pages Router and App Router
 
 **Correct Structure:**
 ```
@@ -39,7 +37,7 @@ app/
 - Use Server Components by default
 - Add `'use client'` only when needed
 - Keep interactive components client-side
-- NEVER use client components unnecessarily
+- Don't use client components unnecessarily
 
 **Server Component (default):**
 ```typescript
@@ -86,7 +84,7 @@ export default function SearchForm() {
 - Fetch data in Server Components
 - Use `async/await` directly in components
 - Leverage automatic request deduplication
-- NEVER use `useEffect` for initial data fetching
+- Don't use `useEffect` for initial data fetching
 
 **Correct:**
 ```typescript
@@ -215,10 +213,10 @@ export default function Error({
 ## Images
 
 ### Next.js Image Component
-- ALWAYS use `next/image` for images
+- Use `next/image` for images
 - Provide width and height
 - Use `priority` for above-the-fold images
-- NEVER use `<img>` tag directly
+- Don't use `<img>` tag directly
 
 ```typescript
 import Image from 'next/image';
@@ -269,7 +267,7 @@ export async function generateStaticParams() {
 ### Code Splitting
 - Use dynamic imports for heavy components
 - Load client components on demand
-- NEVER import everything upfront
+- Don't import everything upfront
 
 ```typescript
 import dynamic from 'next/dynamic';
@@ -301,7 +299,7 @@ export default function Layout({ children }) {
 ### Type Safety
 - Define proper TypeScript types
 - Use type inference where possible
-- NEVER use `any` type
+- Don't use `any` type
 
 ```typescript
 interface Post {

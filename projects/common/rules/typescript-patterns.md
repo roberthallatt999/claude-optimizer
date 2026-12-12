@@ -9,9 +9,9 @@ paths:
 
 Maintain type safety and consistency across TypeScript projects.
 
-## CRITICAL: Strict Mode Required
+## Strict mode required
 
-All TypeScript projects MUST use `strict: true` in `tsconfig.json`. Never disable strict mode to silence errors — fix them.
+All TypeScript projects must use `strict: true` in `tsconfig.json`. Never disable strict mode to silence errors — fix them.
 
 ```jsonc
 // tsconfig.json minimum

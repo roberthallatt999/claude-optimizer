@@ -8,8 +8,6 @@ paths:
 
 # WordPress Performance Optimization
 
-These rules MUST be followed for optimal WordPress/Sage performance.
-
 ## Caching
 
 ### Object Caching

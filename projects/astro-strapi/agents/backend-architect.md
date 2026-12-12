@@ -91,7 +91,7 @@ export default {
 
 ### API Permissions
 - Configure Public role to allow only `find` and `findOne`
-- NEVER enable `create`, `update`, or `delete` on the Public role
+- Don't enable `create`, `update`, or `delete` on the Public role
 - Use API tokens for authenticated frontend requests
 - Use admin tokens only for server-side operations
 

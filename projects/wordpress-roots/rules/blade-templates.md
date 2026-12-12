@@ -5,15 +5,13 @@ paths:
 
 # Blade Template Rules (Sage/Roots)
 
-These rules MUST be followed when writing Blade templates in WordPress Sage theme.
-
 ## Template Structure
 
 ### Blade Syntax
 - ✅ Use `@` directives for control structures
 - ✅ Use `{{ }}` for escaped output
 - ✅ Use `{!! !!}` only for trusted HTML
-- ❌ NEVER use PHP tags in Blade files
+- ❌ Don't use PHP tags in Blade files
 
 **Correct:**
 ```blade

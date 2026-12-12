@@ -6,8 +6,6 @@ paths:
 
 # Sanity Patterns and Best Practices
 
-These rules MUST be followed when working with Sanity Studio v3 and the Sanity Content Lake.
-
 ## Schema Definitions
 
 ### Document Types
@@ -303,7 +301,7 @@ validation: (Rule) =>
 
 ### Parameterized Queries
 ```typescript
-// ALWAYS use parameters — never string interpolation
+// always use parameters — never string interpolation
 export async function getPostsByCategory(categorySlug: string) {
   return sanityClient.fetch(
     `*[_type == "post" && $categorySlug in categories[]->slug.current] | order(publishedAt desc) {

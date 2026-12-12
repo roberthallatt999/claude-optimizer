@@ -5,15 +5,13 @@ paths:
 
 # Alpine.js Rules
 
-These rules MUST be followed when writing Alpine.js components for interactive features.
-
 ## Component Initialization
 
 ### x-data Directive
-- ✅ ALWAYS initialize component state with `x-data`
+- ✅ Initialize component state with `x-data`
 - ✅ Use descriptive property names
 - ✅ Initialize with appropriate default values
-- ❌ NEVER use global JavaScript variables for component state
+- ❌ Don't use global JavaScript variables for component state
 
 **Correct:**
 ```html
@@ -30,7 +28,7 @@ These rules MUST be followed when writing Alpine.js components for interactive f
 - ✅ Keep state close to where it's used
 - ✅ Use meaningful boolean names: `isOpen`, `isVisible`, `isActive`
 - ✅ Use descriptive names for data: `selectedItem`, `currentTab`, `filteredResults`
-- ❌ NEVER store state in non-Alpine variables
+- ❌ Don't store state in non-Alpine variables
 
 **Correct Naming:**
 ```html
@@ -48,7 +46,7 @@ These rules MUST be followed when writing Alpine.js components for interactive f
 - ✅ Use `@click` shorthand (NOT `x-on:click`)
 - ✅ Toggle booleans cleanly
 - ✅ Use arrow functions for complex logic
-- ❌ NEVER use inline JavaScript without Alpine syntax
+- ❌ Don't use inline JavaScript without Alpine syntax
 
 **Correct:**
 ```html
@@ -194,7 +192,7 @@ These rules MUST be followed when writing Alpine.js components for interactive f
 ## Loops and Lists
 
 ### x-for
-- ✅ ALWAYS use `:key` with `x-for`
+- ✅ Use `:key` with `x-for`
 - ✅ Use `<template>` as the wrapper for `x-for`
 - ✅ Keep unique, stable keys
 
@@ -215,7 +213,7 @@ These rules MUST be followed when writing Alpine.js components for interactive f
 ## Transitions
 
 ### x-transition
-- ✅ ALWAYS add transitions to toggled elements
+- ✅ Add transitions to toggled elements
 - ✅ Use `x-transition` for default fade
 - ✅ Use custom transitions for specific effects
 
@@ -255,7 +253,7 @@ These rules MUST be followed when writing Alpine.js components for interactive f
 
 ### x-html
 - ⚠️  Use `x-html` ONLY when absolutely necessary
-- ⚠️  NEVER use with user-generated content (XSS risk)
+- ⚠️  Don't use with user-generated content (XSS risk)
 - ✅ Sanitize content before using x-html
 
 **Use Sparingly:**
@@ -399,7 +397,7 @@ These rules MUST be followed when writing Alpine.js components for interactive f
 ## Accessibility
 
 ### Keyboard Navigation
-- ✅ ALWAYS support keyboard interaction
+- ✅ Support keyboard interaction
 - ✅ Use `@keydown.escape` to close modals/dropdowns
 - ✅ Add `tabindex` where needed
 - ✅ Manage focus properly
@@ -444,7 +442,7 @@ These rules MUST be followed when writing Alpine.js components for interactive f
 ### Keep State Minimal
 - ✅ Only store what you need in state
 - ✅ Use computed properties for derived data
-- ❌ NEVER duplicate data in state
+- ❌ Don't duplicate data in state
 
 **Correct:**
 ```html
@@ -469,11 +467,11 @@ These rules MUST be followed when writing Alpine.js components for interactive f
 ### Avoid Deep Nesting
 - ✅ Keep component nesting shallow
 - ✅ Break complex components into smaller pieces
-- ❌ NEVER nest x-data components more than 2 levels deep
+- ❌ Don't nest x-data components more than 2 levels deep
 
 ## Anti-Patterns to Avoid
 
-### ❌ NEVER Do These:
+### ❌ Avoid
 
 1. **Global JavaScript with Alpine**
    ```html

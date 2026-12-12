@@ -6,8 +6,6 @@ paths:
 
 # Craft CMS GraphQL API Rules
 
-These rules MUST be followed when working with Craft CMS's GraphQL API in headless mode.
-
 ## Schema Configuration
 
 - Configure GraphQL schemas in Craft CMS admin: Settings > GraphQL

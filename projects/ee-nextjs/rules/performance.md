@@ -8,8 +8,6 @@ paths:
 
 # Performance Optimization (EE Backend + Next.js Frontend)
 
-These rules MUST be followed for optimal performance across both the ExpressionEngine/Coilpack backend and Next.js frontend.
-
 ## Backend Performance (Coilpack/Laravel)
 
 ### API Response Caching
@@ -75,7 +73,7 @@ return response()->json($data)
 - Use Static Generation whenever possible
 - Generate static pages at build time
 - Use ISR for semi-static content
-- NEVER use Server-Side Rendering unnecessarily
+- Don't use Server-Side Rendering unnecessarily
 
 ```typescript
 // Static page with ISR
@@ -111,10 +109,10 @@ async function getData() {
 ## Image Optimization
 
 ### Use next/image
-- ALWAYS use `next/image` for images
+- Use `next/image` for images
 - Provide width and height to prevent layout shift
 - Use `priority` for above-the-fold (LCP) images
-- NEVER use `<img>` tag directly
+- Don't use `<img>` tag directly
 
 ```tsx
 import Image from 'next/image';
@@ -201,7 +199,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 - Always set width/height on images
 - Reserve space for dynamic content
 - Use skeleton loading states
-- NEVER inject content without reserved space
+- Don't inject content without reserved space
 
 ### First Input Delay / Interaction to Next Paint
 - Minimize JavaScript execution time

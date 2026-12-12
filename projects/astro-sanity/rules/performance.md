@@ -8,15 +8,13 @@ paths:
 
 # Performance Optimization for Astro + Sanity
 
-These rules MUST be followed for optimal performance in Astro + Sanity projects.
-
 ## Static Site Generation (SSG)
 
 ### Default to Static
 - Astro generates static HTML by default — leverage this for maximum performance
 - Use `getStaticPaths()` for dynamic routes at build time
 - Only enable SSR (`output: 'server'` or `output: 'hybrid'`) when truly needed (previews, auth)
-- NEVER use SSR for pages that can be statically generated
+- Don't use SSR for pages that can be statically generated
 
 **Static Route (Default):**
 ```astro
@@ -42,7 +40,7 @@ const posts = await getPosts(10);
 ## Image Optimization
 
 ### Sanity CDN Image Transforms
-- ALWAYS use `urlFor()` with width/height transforms — never serve raw originals
+- Use `urlFor()` with width/height transforms — never serve raw originals
 - Use Sanity's CDN for automatic format negotiation (WebP/AVIF)
 - Specify dimensions to prevent layout shift (CLS)
 - Use `loading="lazy"` for below-the-fold images
@@ -105,7 +103,7 @@ export const sanityClient = createClient({
 ### Minimize Client-Side JavaScript
 - Default to zero-JS Astro components
 - Use `client:visible` or `client:idle` instead of `client:load` whenever possible
-- NEVER hydrate components that don't need interactivity
+- Don't hydrate components that don't need interactivity
 
 ```astro
 <!-- Zero JS (preferred) -->
@@ -198,7 +196,7 @@ import debounce from 'lodash/debounce';
 ```
 
 ### Cumulative Layout Shift (CLS)
-- ALWAYS set width and height on images
+- Set width and height on images
 - Reserve space for dynamic content
 - Use aspect ratio utilities
 

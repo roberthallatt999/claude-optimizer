@@ -17,7 +17,7 @@ Maintain consistent, secure, and well-typed API patterns across web projects.
 
 ## Validate All Input at the Boundary
 
-Every API route MUST validate and parse its input before touching business logic:
+Every API route must validate and parse its input before touching business logic:
 
 ```ts
 // Next.js App Router

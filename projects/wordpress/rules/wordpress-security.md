@@ -89,7 +89,7 @@ if (!current_user_can('edit_post', $post_id)) {
 ```php
 global $wpdb;
 
-// ALWAYS use prepared statements
+// always use prepared statements
 $results = $wpdb->get_results(
     $wpdb->prepare(
         "SELECT * FROM {$wpdb->prefix}table

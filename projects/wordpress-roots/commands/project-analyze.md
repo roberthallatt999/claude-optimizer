@@ -28,7 +28,7 @@ Detect:
 
 ### 3. Build Tools & Framework Detection
 
-**IMPORTANT: Detect what's actually in use, then remove what's not.**
+**Detect what's actually in use, then remove what's not.**
 
 Check for:
 - `bud.config.js` - Bud.js build

@@ -41,7 +41,7 @@ Detect project layout:
 
 ### 4. Configuration Files & Framework Detection
 
-**IMPORTANT: Detect what's actually in use, then remove what's not.**
+**Detect what's actually in use, then remove what's not.**
 
 Check for:
 - `astro.config.mjs` — Astro config, integrations

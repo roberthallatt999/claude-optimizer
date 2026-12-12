@@ -76,7 +76,7 @@ const previewClient = createClient({
 import.meta.env.PUBLIC_SANITY_PROJECT_ID
 import.meta.env.PUBLIC_SANITY_DATASET
 
-// NEVER expose (secrets):
+// never expose (secrets):
 import.meta.env.SANITY_API_READ_TOKEN
 import.meta.env.SANITY_API_WRITE_TOKEN
 import.meta.env.SANITY_WEBHOOK_SECRET
