@@ -1,34 +1,24 @@
 <!-- BEGIN ORCHESTRATOR POLICY (managed by ai-config --orchestrator; do not edit between markers) -->
 ## Model & Delegation Policy
 
-This project runs on an **Opus orchestrator + Sonnet implementer** setup.
+This project runs Opus in the main session and Sonnet in subagents.
 
 - **Main session model:** Opus (pinned via `model` in `.claude/settings.local.json`).
-- **Subagent model:** every subagent is forced to Sonnet via the
-  `CLAUDE_CODE_SUBAGENT_MODEL` environment variable in `.claude/settings.local.json`.
-  This wins over any subagent's own `model:` frontmatter, so delegated work never
-  consumes the Opus quota.
+- **Subagent model:** every subagent runs on Sonnet via the `CLAUDE_CODE_SUBAGENT_MODEL`
+  environment variable in `.claude/settings.local.json`. This wins over a subagent's own
+  `model:` frontmatter, so delegated work never uses the Opus quota.
 
-Opus is the **manager**: it reasons, plans, architects, decides, and reviews. It
-does not do the bulk of the typing.
+Delegation is a cost lever, not a rule. Hand work to the `implementer` subagent when it is
+self-contained and large enough that a fresh context is cheaper than doing it here: a
+decided feature, scaffolding, a mechanical refactor across many files. Keep it here when it
+needs back-and-forth, depends on context built up in this conversation, or is small enough
+that writing the spec costs about as much as the work. The implementer can't see this
+conversation, so its spec has to stand alone.
 
-- **Architecture, planning, and trade-off decisions:** handle here, in the main
-  (Opus) thread.
-- **Implementation, scaffolding, and routine refactors:** delegate to the
-  `implementer` subagent (Sonnet). Give it a clear, self-contained spec — it
-  starts with fresh context and cannot see this conversation.
-- **Review:** review the implementer's output **here in the main thread** before
-  accepting changes. Run `git diff`, check correctness, security, output
-  escaping, and query safety, and send corrections back to the implementer as a
-  new spec if needed. (Review stays in the main thread because the env var would
-  otherwise pin a reviewer subagent to Sonnet too.)
+Review its result here before accepting it (a subagent reviewer would also be pinned to
+Sonnet): read the diff for correctness, security, output escaping and query safety, and send
+corrections back as a new spec if needed.
 
-Delegate implementation generously; keep judgment and review on Opus. Keep work
-in the main thread only when it needs tight back-and-forth or shares a lot of
-fast-evolving context.
-
-> **Note:** `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` also pulls the built-in `Explore`
-> agent up from Haiku to Sonnet. That stays on the Sonnet quota (never Opus), so
-> it is harmless for cost — just slightly less efficient than letting Explore
-> stay on the cheaper Haiku for file discovery.
+> `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` also moves the built-in `Explore` agent from Haiku to
+> Sonnet. That stays off the Opus quota; it is only slightly less efficient for file search.
 <!-- END ORCHESTRATOR POLICY -->
