@@ -111,6 +111,13 @@ assert_false "MEMORY.md not created in OKF mode" test -f "$p/MEMORY.md"
 assert_eq "OKF memory block present once" "1" "$(grep -c '<!-- BEGIN OKF MEMORY PROTOCOL' "$p/CLAUDE.md")"
 assert_eq "MEMORY.md protocol block absent" "0" "$(grep -c '<!-- BEGIN MEMORY PROTOCOL' "$p/CLAUDE.md")"
 assert_true "scoped okf-memory rule deployed" grep -q '".okf/\*\*"' "$p/.claude/rules/okf-memory.md"
+# Shipped rules used to send new notes to MEMORY.md even in OKF mode (Minto's prompt audit).
+assert_false "no shipped rule tells Claude to write to MEMORY.md" \
+  grep -lE 'in `?MEMORY\.md`?\.|add it to MEMORY|Formats for `MEMORY' "$p"/.claude/rules/token-optimization.md \
+  "$p"/.claude/rules/sensitive-files.md "$p"/.claude/rules/memory-management.md "$p"/.claude/rules/engineering-practices.md
+assert_true "token rule points at .okf/index.md" grep -qF '`.okf/index.md`' "$p/.claude/rules/token-optimization.md"
+assert_true "memory rule says MEMORY.md is read-only history" grep -q 'read-only history' "$p/.claude/rules/memory-management.md"
+assert_false "no section markers left in rules" grep -rqE '\{\{[#/]' "$p/.claude/rules"
 assert_true "checker deployed and executable" test -x "$p/.claude/scripts/okf-check.sh"
 assert_true ".okf/ gitignored" grep -qxF ".okf/" "$p/.gitignore"
 assert_eq "checker allowed without prompt" "true" \

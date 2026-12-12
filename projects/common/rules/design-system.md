@@ -195,10 +195,15 @@ The project's own brand, tokens and DESIGN.md come first; nothing below override
 Before creating a new component:
 1. Check `components/ui/` for existing primitives (shadcn/ui, Radix)
 2. Check `components/` for existing feature components
+{{#MEMORY_MD}}
 3. Check `MEMORY.md` → Component Registry section
+{{/MEMORY_MD}}
+{{#OKF_MEMORY}}
+3. Check `.okf/index.md` for a component registry concept
+{{/OKF_MEMORY}}
 4. Only create new if nothing covers the need
 
-After creating a new component, add it to MEMORY.md:
+After creating a new component, add it to the registry ({{MEMORY_HOME}}):
 ```markdown
 ### Component Registry
 | Component | Path | Variants | Notes |

@@ -7,6 +7,12 @@ paths:
 
 # Memory Management
 
+{{#OKF_MEMORY}}
+This project records memory in `.okf/`. `MEMORY.md` is read-only history: read it for past
+decisions, never add to it. When to update is in `CLAUDE.md` (OKF Memory Protocol); the formats
+are in `.claude/rules/okf-memory.md`.
+{{/OKF_MEMORY}}
+{{#MEMORY_MD}}
 Formats for `MEMORY.md`. The when-to-update protocol lives in `CLAUDE.md`
 (Project Memory Protocol).
 
@@ -42,20 +48,22 @@ Architectural decisions go in `{{DECISION_LOCATION}}`. The when-to-record protoc
 - **Consequences:** trade-offs worth remembering
 ```
 
+{{/MEMORY_MD}}
 ## What to record
 
 - Architectural decisions, project conventions, known issues and workarounds, key file
   locations.
-- Web projects: new UI components (Component Registry), third-party integrations,
-  required environment variable **names**, API routes/procedures, design-token
-  decisions.
+- Web projects: new UI components, third-party integrations, required environment
+  variable **names**, API routes/procedures, design-token decisions.
 
 ## What not to record
 
 - Secret values (record the variable name only), personal preferences, raw error
   output (summarize), or anything already obvious from the code or git history.
 
+{{#MEMORY_MD}}
 ## Compression
 
 Past ~500 lines: move completed sections to `MEMORY-ARCHIVE.md`, leave a one-line
 summary in their place, and keep only active context in `MEMORY.md`.
+{{/MEMORY_MD}}

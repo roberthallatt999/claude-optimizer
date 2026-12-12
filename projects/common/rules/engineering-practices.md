@@ -19,18 +19,19 @@ coding mistakes.
 
 ### Think before coding
 
-- State assumptions explicitly. If unsure, ask.
+- State assumptions explicitly.
 - If the request has more than one reading, lay them out; don't pick one silently.
 - If there's a simpler approach than the one asked for, say so. Push back when it's warranted.
-- If something is unclear, stop, name what's confusing and ask. Don't ask for information
-  already in the conversation or the code.
+- If something is unclear and the conversation and the code don't settle it, stop, name what's
+  confusing and ask.
 
 ### Read before you write
 
 - Before adding code to a file, read its exports, the immediate caller and any obvious shared
   helpers. Reuse a helper before writing a new one.
-- If you don't understand why existing code is shaped the way it is, ask before adding to it.
-  "Looks unrelated" is how regressions start.
+- If you don't understand why existing code is shaped the way it is, find out from its callers,
+  tests and history before adding to it, and ask if they don't settle it. "Looks unrelated" is
+  how regressions start.
 - Match the codebase's conventions (naming, structure, component style) even where you'd choose
   differently. Disagreement is a separate conversation: raise it, don't fork the style silently.
 - When two existing patterns contradict, don't average them. Pick one (the newer or
@@ -108,6 +109,7 @@ never continue from a state you can't describe.
 Ask "what does the framework, or its official package, already do for this?" before writing
 any of the following, and use the answer:
 
+<!-- STACK COLUMNS -->
 | Need | Laravel / Coilpack | Craft CMS | ExpressionEngine | WordPress | JS frameworks |
 |---|---|---|---|---|---|
 | Login, reset, 2FA | Fortify / Breeze / Jetstream | Craft users & `UserController` | Member module | core login, `wp_signon` | Auth.js, the framework's auth adapter |
@@ -142,7 +144,7 @@ code. Record why the framework option didn't work, not a claim that the code is 
 
 ### Every security claim has a test
 
-A security claim is any comment, docblock, commit message, PR text or MEMORY.md entry that says
+A security claim is any comment, docblock, commit message, PR text or `{{MEMORY_HOME}}` entry that says
 code blocks, escapes, restricts or can't be tampered with.
 
 - The test exercises the claim **the way an attacker would**: an HTTP request
@@ -192,4 +194,4 @@ A session briefed only to attack the app finds what months of feature sessions m
 those sessions trusted earlier comments. Once a quarter, or before a big release, suggest one:
 a fresh session or a different model, told to ignore comments, list every route, action and
 component that changes data, and try to reach each as the wrong user. `/security-review` is a
-starting point. Record the date of the last review in MEMORY.md.
+starting point. Record the date of the last review in `{{MEMORY_LOG}}`.

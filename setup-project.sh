@@ -194,6 +194,7 @@ PHILTER_MARKER="# Philter policy set, written by ai-config from ai-config.conf (
 POLICY_SKIPPED=0             # files not written this run because [exclude] covers them
 DECISION_RECORD=""           # rendered clause for the managed memory-protocol blocks
 DECISION_LOCATION=""         # rendered path for {{DECISION_LOCATION}} in shipped rules
+MEMORY_HOME=""; MEMORY_INDEX=""; MEMORY_LOG=""   # where shipped rules point for project memory
 DECISION_PATH_GLOB=""        # the same location as a rule "paths:" glob, "" when already listed
 CLI_FLAGS_SEEN=" "           # flags actually passed on the command line, for precedence
 
@@ -458,6 +459,14 @@ resolve_decision_record() {
     DECISION_LOCATION="MEMORY.md"
     DECISION_PATH_GLOB=""   # already in every memory rule's paths:
     DECISION_RECORD="add a short **Decision Log** entry to \`MEMORY.md\` (context, decision, rationale)"
+  fi
+  # Where shipped rules point for project memory ({{MEMORY_HOME}}, {{MEMORY_INDEX}},
+  # {{MEMORY_LOG}}). With --okf-memory, MEMORY.md is read-only history, so a rule that
+  # said "record it in MEMORY.md" sent new notes to the wrong place.
+  if [[ "$OKF_MEMORY" == true ]]; then
+    MEMORY_HOME=".okf/"; MEMORY_INDEX=".okf/index.md"; MEMORY_LOG=".okf/log.md"
+  else
+    MEMORY_HOME="MEMORY.md"; MEMORY_INDEX="MEMORY.md"; MEMORY_LOG="MEMORY.md"
   fi
 }
 
@@ -1855,6 +1864,9 @@ render_template() {
       -e "s/{{GIT_MAIN_BRANCH}}/${GIT_MAIN_BRANCH:-main}/g" \
       -e "s/{{GIT_INTEGRATION_BRANCH}}/${GIT_INTEGRATION_BRANCH:-main}/g" \
       -e "s|{{DECISION_LOCATION}}|${DECISION_LOCATION}|g" \
+      -e "s|{{MEMORY_HOME}}|${MEMORY_HOME}|g" \
+      -e "s|{{MEMORY_INDEX}}|${MEMORY_INDEX}|g" \
+      -e "s|{{MEMORY_LOG}}|${MEMORY_LOG}|g" \
       "$src" > "$dest"
   if [[ -n "$DECISION_PATH_GLOB" ]]; then
     sed_inplace -e "s|{{DECISION_PATHS}}|  - \"$DECISION_PATH_GLOB\"|" "$dest"
@@ -1877,6 +1889,37 @@ render_template() {
     # Remove the entire section including markers and content
     # Use perl for multi-line matching (more reliable than sed)
     perl -i -0pe 's/\{\{#SUPERPOWERS\}\}.*?\{\{\/SUPERPOWERS\}\}\n?//gs' "$dest"
+  fi
+
+  # A table after a <!-- STACK COLUMNS --> line keeps its first column and this stack's own
+  # columns, so a WordPress project isn't handed Laravel and Craft examples on every read.
+  if grep -q '^<!-- STACK COLUMNS -->$' "$dest"; then
+    KEEP_COLUMNS="$(stack_table_columns)" perl -i -ne '
+      if (/^<!-- STACK COLUMNS -->$/) { $on = 1; next; }
+      if ($on && /^\|/) {
+        chomp; my $line = $_; my @cells; my $cur = ""; my $tick = 0;
+        for my $ch (split //, substr($line, 1)) {
+          if ($ch eq "`") { $tick = !$tick; }
+          if ($ch eq "|" && !$tick) { push @cells, $cur; $cur = ""; next; }
+          $cur .= $ch;
+        }
+        if (!@keep) {
+          my %want = map { $_ => 1 } grep { length } split /,/, $ENV{KEEP_COLUMNS};
+          @keep = (0, grep { my $h = $cells[$_]; $h =~ s/^\s+|\s+$//g; $want{$h} } 1 .. $#cells);
+          @keep = (0 .. $#cells) if @keep == 1;   # unknown stack: keep every column
+        }
+        next unless grep { my $c = $cells[$_]; $c =~ s/^\s+|\s+$//g; $c ne "\x{2014}" && $c ne "\xe2\x80\x94" } @keep[1 .. $#keep];
+        print "|", join("|", @cells[@keep]), "|\n"; next;
+      }
+      $on = 0 if $on && !/^\|/;
+      print;' "$dest"
+  fi
+
+  # {{#OKF_MEMORY}}…{{/OKF_MEMORY}} and {{#MEMORY_MD}}…{{/MEMORY_MD}}: text for one memory mode.
+  if [[ "$OKF_MEMORY" == true ]]; then
+    perl -i -0pe 's/\{\{#MEMORY_MD\}\}.*?\{\{\/MEMORY_MD\}\}\n?//gs; s/\{\{[#\/]OKF_MEMORY\}\}\n?//g' "$dest"
+  else
+    perl -i -0pe 's/\{\{#OKF_MEMORY\}\}.*?\{\{\/OKF_MEMORY\}\}\n?//gs; s/\{\{[#\/]MEMORY_MD\}\}\n?//g' "$dest"
   fi
 
   # Anything still unresolved becomes readable text, e.g. {{PROJECT_DOMAIN}} → "(project domain: not set)".
@@ -2983,6 +3026,19 @@ deploy_okf_bundle() {
 # JS-framework stacks where a tree-sitter code index pays off. codegraph doesn't parse Twig,
 # Blade, or ExpressionEngine templates, so monolithic PHP CMS stacks are left out.
 code_index_stack() { js_framework_stack; }
+
+# Column headings of the shared framework tables that apply to this stack ("" = all).
+stack_table_columns() {
+  case "$STACK" in
+    coilpack)                        echo "Laravel / Coilpack,ExpressionEngine" ;;
+    craftcms)                        echo "Craft CMS" ;;
+    craftcms-nextjs|craftcms-nuxt)   echo "Craft CMS,JS frameworks" ;;
+    expressionengine)                echo "ExpressionEngine" ;;
+    ee-nextjs)                       echo "Laravel / Coilpack,ExpressionEngine,JS frameworks" ;;
+    wordpress|wordpress-roots)       echo "WordPress" ;;
+    *) if js_framework_stack; then echo "JS frameworks"; else echo ""; fi ;;
+  esac
+}
 
 js_framework_stack() {
   case "$STACK" in

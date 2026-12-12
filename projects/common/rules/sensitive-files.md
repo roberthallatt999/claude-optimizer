@@ -40,4 +40,4 @@ most of these paths via `.claude/settings.local.json` deny rules and
 | A real secret value | Ask; reference it via an environment variable in code |
 
 Also: never hardcode, log, or echo secret values; keep secret file patterns in
-`.gitignore`; record variable **names** (never values) in `MEMORY.md`.
+`.gitignore`; record variable **names** (never values) in `{{MEMORY_HOME}}`.

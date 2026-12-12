@@ -27,4 +27,4 @@ keep sessions cheap without cutting corners on correctness.
 
 ## Memory
 
-- Check `MEMORY.md` before rediscovering context; keep new entries to one line.
+- Check `{{MEMORY_INDEX}}` before rediscovering context; keep new `{{MEMORY_LOG}}` entries to one line.
