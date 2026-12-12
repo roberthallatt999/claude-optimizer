@@ -18,9 +18,8 @@ stay small, plain and checkable. Detail and per-stack examples:
 - **Surgical changes.** Every changed line traces to the request. Don't reformat, rename or
   refactor neighbouring code. Mention dead code or debt you notice; don't remove it. Remove
   only what your own change made unused.
-- **Verifiable goals.** Turn the task into checks: "fix the bug" = a failing test, then the
-  fix. For multi-step work, state the steps and how each is verified. For changes across
-  several files, name the files first and edit one file at a time.
+- **Verifiable goals.** Know what "done" looks like before starting: "fix the bug" = a
+  failing test, then the fix.
 - **No hacks.** If the only way forward is a workaround, monkey patch or partial fix, stop.
   Fix the underlying cause properly, or say plainly that it can't be done cleanly and why.
 - **Fail loud.** Never report success you didn't verify. Say what was skipped, what's

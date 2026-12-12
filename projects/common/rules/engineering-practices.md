@@ -60,10 +60,8 @@ coding mistakes.
 | Fix a bug | A test that reproduces it, then the fix |
 | Refactor | Tests green before and after, no behaviour change |
 
-For multi-step work, state the plan as `step → how it's verified`, and after each significant
-step say what's done, what's verified and what's left. Don't continue from a state you can't
-describe. For changes across several files, name the files first and edit one file at a time,
-with all of a file's edits in one pass.
+For multi-step work, keep track of what is done, what is verified and what is left, so you
+never continue from a state you can't describe.
 
 ### No hacks; fail loud
 
