@@ -164,6 +164,19 @@ assert_eq "venv: the site's own Tailwind is still found" "css|4.1.0|package.json
 assert_eq "venv: nothing from .venv, venv, site-packages or __pycache__" "|||" \
   "$(lib "$out" bootstrap)|$(lib "$out" react)|$(lib "$out" jquery)|$(printf '%s\n' "$out" | grep -c 'site-packages\|__pycache__\|\.venv/\|/venv/' | sed 's/^0$//')"
 
+# Git worktrees are other checkouts of the same site (another branch, other versions): Minto's
+# .worktrees/ made a refresh write the branch's package versions into CLAUDE.md.
+d=$(tmp_dir)
+echo '{"devDependencies":{"vite":"8.3.1"}}' > "$d/package.json"
+for w in .worktrees/feature worktrees/fix; do
+  mkdir -p "$d/$w"
+  echo '{"devDependencies":{"vite":"7.0.0","bootstrap":"5.3.0"}}' > "$d/$w/package.json"
+done
+out=$(bash "$DETECT" "$d")
+assert_eq "worktrees: the checkout's own Vite version" "build|8.3.1|package.json" "$(lib "$out" vite)"
+assert_eq "worktrees: nothing from .worktrees/ or worktrees/" "|0" \
+  "$(lib "$out" bootstrap)|$(printf '%s\n' "$out" | grep -c 'worktrees/')"
+
 d=$(tmp_dir)
 mkdir -p "$d/assets/js/vendor" "$d/assets/css"
 echo 'console.log(1);' > "$d/assets/js/app.js"
