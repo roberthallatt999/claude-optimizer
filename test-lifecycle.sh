@@ -93,8 +93,9 @@ ee=$(make_ee)
 run "$ee" --force --no-superpowers >/dev/null
 assert_eq "no raw {{PLACEHOLDERS}} in deployed agents/rules/commands/skills" "" \
   "$(grep -rlE '\{\{[A-Z][A-Z0-9_]*\}\}' "$ee/.claude/agents" "$ee/.claude/rules" "$ee/.claude/commands" "$ee/.claude/skills" "$ee/CLAUDE.md" 2>/dev/null)"
-agent_src=$(grep -rlF '{{PROJECT_NAME}}' "$SCRIPT_DIR/projects/expressionengine/agents" | head -n 1)
-agent_dest="$ee/.claude/agents/$(basename "$agent_src")"
+# A copied stack file that uses {{PROJECT_NAME}} (an EE command; the EE agents no longer use one).
+agent_src="$SCRIPT_DIR/projects/expressionengine/commands/project-analyze.md"
+agent_dest="$ee/.claude/commands/$(basename "$agent_src")"
 assert_true "{{PROJECT_NAME}} rendered with the project name" grep -qF "$(basename "$ee")" "$agent_dest"
 brand_src=$(grep -rlF '{{BRAND_GREEN}}' "$SCRIPT_DIR/projects/expressionengine/rules" 2>/dev/null | head -n 1)
 if [[ -n "$brand_src" && -f "$ee/.claude/rules/$(basename "$brand_src")" ]]; then
@@ -103,13 +104,13 @@ if [[ -n "$brand_src" && -f "$ee/.claude/rules/$(basename "$brand_src")" ]]; the
 fi
 
 cp "$agent_src" "$agent_dest"
-grep -v "^\.claude/agents/$(basename "$agent_src")	" "$ee/.claude/ai-config/manifest.tsv" > "$ee/m.tsv"; mv "$ee/m.tsv" "$ee/.claude/ai-config/manifest.tsv"
+grep -v "^\.claude/commands/$(basename "$agent_src")	" "$ee/.claude/ai-config/manifest.tsv" > "$ee/m.tsv"; mv "$ee/m.tsv" "$ee/.claude/ai-config/manifest.tsv"
 run "$ee" --force --no-superpowers >/dev/null
 assert_false "legacy raw copy (unedited) is re-rendered on redeploy" grep -qF '{{PROJECT_NAME}}' "$agent_dest"
 echo "KEEP-AGENT" >> "$agent_dest"
-printf '.claude/agents/%s\tdeadbeef\n' "$(basename "$agent_src")" >> "$ee/.claude/ai-config/manifest.tsv"
+printf '.claude/commands/%s\tdeadbeef\n' "$(basename "$agent_src")" >> "$ee/.claude/ai-config/manifest.tsv"
 run "$ee" --force --no-superpowers >/dev/null
-assert_true "edited rendered agent kept on redeploy" grep -q KEEP-AGENT "$agent_dest"
+assert_true "edited rendered file kept on redeploy" grep -q KEEP-AGENT "$agent_dest"
 
 # ============================================================================
 echo -e "\n${CYAN}=== Version stamp, hook matcher ===${NC}\n"
