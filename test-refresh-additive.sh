@@ -282,6 +282,16 @@ assert_true "refresh adds security-reviewer to an older project" test -f "$p/.cl
 rm "$p/.claude/agents/security-reviewer.md"
 run "$p" --refresh
 assert_false "a security-reviewer deleted on purpose stays deleted" test -f "$p/.claude/agents/security-reviewer.md"
+assert_true "a Next.js project keeps nextjs-specialist" test -f "$p/.claude/agents/nextjs-specialist.md"
+
+# The EE stack shipped Next.js/React agents by mistake; refresh retires them there only.
+e=$(make_next_project)
+run "$e" --force --stack=expressionengine
+assert_false "EE deploy no longer ships nextjs-specialist" test -f "$e/.claude/agents/nextjs-specialist.md"
+ee_rev=$(git -C "$SCRIPT_DIR" rev-list -1 HEAD -- projects/expressionengine/agents/nextjs-specialist.md)
+git -C "$SCRIPT_DIR" show "$ee_rev^:projects/expressionengine/agents/nextjs-specialist.md" > "$e/.claude/agents/nextjs-specialist.md"
+run "$e" --refresh --stack=expressionengine
+assert_false "EE refresh retires an unedited nextjs-specialist" test -f "$e/.claude/agents/nextjs-specialist.md"
 
 # ============================================================================
 echo ""

@@ -2692,6 +2692,8 @@ common_agent_sources() {
 # intact, and their OWASP/style primers repeat what current models know. The read-only
 # security-reviewer replaces security-expert. Stack specialists stay.
 RETIRED_AGENTS="frontend-architect backend-architect devops-engineer code-quality-specialist performance-auditor security-expert"
+# <stack>/<name>: retired from that stack only (the EE stack shipped Next.js and React agents).
+RETIRED_AGENTS="$RETIRED_AGENTS expressionengine/nextjs-specialist expressionengine/react-specialist"
 
 # --refresh: add new common agents (missing and not in the manifest, so a deleted one stays
 # deleted), and remove retired agents the developer never edited (backed up first).
@@ -2706,6 +2708,9 @@ refresh_agents() {
     fi
   done < <(common_agent_sources)
   for name in $RETIRED_AGENTS; do
+    case "$name" in
+      */*) [[ "${name%%/*}" == "$STACK" ]] || continue; name="${name#*/}" ;;
+    esac
     dest="$PROJECT_DIR/.claude/agents/$name.md"
     rel=$(rel_path "$dest")
     [[ -f "$dest" && ! -L "$dest" ]] || continue
