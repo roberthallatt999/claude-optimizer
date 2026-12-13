@@ -254,7 +254,14 @@ readable text such as `(brand green: not set)` rather than a fake value.
   (`<!-- STACK COLUMNS -->`). Six generic role agents (frontend/backend architect, devops,
   code quality, performance, security-expert) are retired: `--refresh` removes unedited copies
   with a backup and keeps edited ones. A read-only `security-reviewer` (Write/Edit disallowed,
-  `model: inherit`) replaces them on every stack. Front-end detection skips `.worktrees/`. The
+  `model: inherit`) replaces them on every stack. Every stack specialist (framework, CMS,
+  server-admin, data-migration) went from a 600–2,000-word tutorial to a ~150-word brief: read
+  `CLAUDE.md` and the stack's rules, check the installed version and its docs, the security
+  points for that stack, a definition of done and a report shape. server-admin hands any
+  server change, and anything on production, to the developer as commands. The EE stack no
+  longer ships other stacks' agents (Next.js, React, WordPress, Craft, Coilpack), and
+  `ee-template-expert`/`wordpress-theme-expert` (duplicates of their stack specialist) are
+  retired the same way (`<stack>/<name>` in `RETIRED_AGENTS`). Front-end detection skips `.worktrees/`. The
   orchestrator block had the model order wrong: per the Claude Code docs, a subagent's
   `model:` wins over `CLAUDE_CODE_SUBAGENT_MODEL`. Tests: `test-refresh-additive.sh`,
   `test-okf-memory.sh`, `test-engineering-practices.sh`, `test-frontend-detection.sh`.

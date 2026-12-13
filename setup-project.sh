@@ -2692,8 +2692,13 @@ common_agent_sources() {
 # intact, and their OWASP/style primers repeat what current models know. The read-only
 # security-reviewer replaces security-expert. Stack specialists stay.
 RETIRED_AGENTS="frontend-architect backend-architect devops-engineer code-quality-specialist performance-auditor security-expert"
-# <stack>/<name>: retired from that stack only (the EE stack shipped Next.js and React agents).
+# <stack>/<name>: retired from that stack only. The EE stack shipped other stacks' agents
+# (Next.js, React, WordPress, Craft, Coilpack; cross-CMS moves go to data-migration-specialist),
+# and two template agents duplicated their stack's specialist.
 RETIRED_AGENTS="$RETIRED_AGENTS expressionengine/nextjs-specialist expressionengine/react-specialist"
+RETIRED_AGENTS="$RETIRED_AGENTS expressionengine/wordpress-specialist expressionengine/craftcms-specialist"
+RETIRED_AGENTS="$RETIRED_AGENTS expressionengine/coilpack-specialist expressionengine/ee-template-expert"
+RETIRED_AGENTS="$RETIRED_AGENTS wordpress/wordpress-theme-expert"
 
 # --refresh: add new common agents (missing and not in the manifest, so a deleted one stays
 # deleted), and remove retired agents the developer never edited (backed up first).
@@ -2721,7 +2726,7 @@ refresh_agents() {
       else
         backup_file "$dest"
         rm -f "$dest"
-        echo -e "  ${GREEN}✓${NC} Retired $rel (generic role agent; backed up)"
+        echo -e "  ${GREEN}✓${NC} Retired $rel (no longer shipped; backed up)"
       fi
     else
       echo -e "  ${YELLOW}○${NC} Kept $rel: you edited it (retired upstream; delete it or list it under [exclude])"
