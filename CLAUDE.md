@@ -240,6 +240,24 @@ readable text such as `(brand green: not set)` rather than a fake value.
 
 ## Recent Changes
 
+- **Prompts fitted to Opus 5-generation models** — after Anthropic's "unhobbling agent
+  harnesses" guidance and a prompt audit of social.mintoskatingclub.com. Only the prompt side
+  changed: the guard, deny/ask rules, scanners, pre-commit check, sandboxes and per-action
+  approvals are untouched. Stack rules lost their MUST/ALWAYS/NEVER shouting (same rules,
+  plain wording). The `--orchestrator` block treats delegation as a cost lever, not an order,
+  and the implementer has a definition of done instead of a "verify your work" ritual.
+  Engineering Practices states goals instead of steps, and "ask" became "find out from the
+  code, callers, tests and history; ask if they don't settle it". In `--okf-memory` projects,
+  shipped rules now point at `.okf/` (`{{MEMORY_HOME}}`/`{{MEMORY_INDEX}}`/`{{MEMORY_LOG}}`,
+  `{{#OKF_MEMORY}}`/`{{#MEMORY_MD}}` sections) instead of telling Claude to write to the
+  read-only `MEMORY.md`. The framework-first security table keeps only the stack's columns
+  (`<!-- STACK COLUMNS -->`). Six generic role agents (frontend/backend architect, devops,
+  code quality, performance, security-expert) are retired: `--refresh` removes unedited copies
+  with a backup and keeps edited ones. A read-only `security-reviewer` (Write/Edit disallowed,
+  `model: inherit`) replaces them on every stack. Front-end detection skips `.worktrees/`. The
+  orchestrator block had the model order wrong: per the Claude Code docs, a subagent's
+  `model:` wins over `CLAUDE_CODE_SUBAGENT_MODEL`. Tests: `test-refresh-additive.sh`,
+  `test-okf-memory.sh`, `test-engineering-practices.sh`, `test-frontend-detection.sh`.
 - **Front-end detection skips Python virtual environments** — `detect-frontend.sh` read
   `.venv/…/site-packages/playwright/driver/package/lib/bootstrap.js` as the site's own Bootstrap,
   so a refresh wrote "Bootstrap" and a Bootstrap library reference into statements-studio's
