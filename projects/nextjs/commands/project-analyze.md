@@ -61,7 +61,7 @@ Check for:
 
 Recommend:
 - API routes detected → suggest api-design-specialist
-- No security agent → suggest security-expert
+- No security agent → suggest a security-reviewer pass
 - Complex state → suggest patterns for state management
 
 ## Sync Actions

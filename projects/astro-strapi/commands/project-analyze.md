@@ -84,8 +84,7 @@ Scan `backend/src/api/` and list:
 
 Recommend:
 - Complex island components detected → suggest appropriate framework agent
-- No security review done → suggest security-expert audit
-- No performance audit → suggest performance-auditor review
+- No security review done → suggest a security-reviewer pass
 - Missing TypeScript types for Strapi responses → suggest type generation
 
 ## Sync Actions
