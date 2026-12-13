@@ -102,7 +102,8 @@ upgrade or a new add-on, and the deployed site breaks. ai-config's rules sit bel
 Create or update the following files:
 
 ### CLAUDE.md
-Update with:
+If `CLAUDE.md` already exists, propose changes to it as a diff for the developer to accept;
+don't rewrite it. Otherwise, write it with:
 - Accurate project overview
 - Complete directory structure
 - All development commands
@@ -160,7 +161,6 @@ After analysis, provide a summary:
 
 ## Notes
 
-- Be thorough but avoid over-engineering
 - Focus on patterns already present in the codebase
 - Respect existing conventions even if they differ from defaults
 - Ask clarifying questions if the project type is ambiguous

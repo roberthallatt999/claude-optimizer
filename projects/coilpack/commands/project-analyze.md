@@ -77,7 +77,7 @@ Scan for:
 
 Based on analysis, recommend:
 - Livewire detected → confirm livewire commands available
-- No security agent → suggest adding security-expert
+- No security agent → suggest adding security-reviewer
 - API routes → suggest api-design-specialist
 
 ## Sync Actions

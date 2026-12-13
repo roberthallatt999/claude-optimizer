@@ -81,7 +81,7 @@ perl -0pi -e 's/(<!-- BEGIN SAFETY GUARDRAILS[^\n]*\n)/$1OLD-BLOCK-LINE\n/' "$p/
 cp "$p/.gitignore" "$p/gitignore.before"
 echo "KEEP-RULE" >> "$p/.claude/rules/token-optimization.md"
 echo "KEEP-LIB" >> "$p/.claude/libraries/react.md"
-echo "KEEP-AGENT" >> "$p/.claude/agents/security-expert.md"
+echo "KEEP-AGENT" >> "$p/.claude/agents/nextjs-specialist.md"
 echo "| 2026-01-01 | KEEP-MEMORY-HISTORY | x |" >> "$p/MEMORY.md"
 memory_sha=$(sha "$p/MEMORY.md")
 orig_allow=$(jq -c '["Bash(zzz-team:*)"] + .permissions.allow' "$p/.claude/settings.local.json")
@@ -99,7 +99,7 @@ assert_false "stale managed block refreshed in place" grep -q OLD-BLOCK-LINE "$p
 assert_true "pre-refresh CLAUDE.md backed up (with edits and old block)" latest_backup_has "$p" CLAUDE.md OLD-BLOCK-LINE
 assert_true "edited rule kept" grep -q KEEP-RULE "$p/.claude/rules/token-optimization.md"
 assert_true "edited library kept" grep -q KEEP-LIB "$p/.claude/libraries/react.md"
-assert_true "edited agent kept" grep -q KEEP-AGENT "$p/.claude/agents/security-expert.md"
+assert_true "edited agent kept" grep -q KEEP-AGENT "$p/.claude/agents/nextjs-specialist.md"
 assert_eq "MEMORY.md byte-identical" "$memory_sha" "$(sha "$p/MEMORY.md")"
 assert_true ".gitignore only appended to" cmp -n "$(wc -c < "$p/gitignore.before")" "$p/gitignore.before" "$p/.gitignore"
 S="$p/.claude/settings.local.json"
@@ -156,11 +156,11 @@ echo -e "\n${CYAN}=== --force redeploy, --dry-run, --clean, --apply-pending ===$
 
 p=$(make_next_project)
 run "$p" --force
-echo "KEEP-AGENT" >> "$p/.claude/agents/security-expert.md"
+echo "KEEP-AGENT" >> "$p/.claude/agents/nextjs-specialist.md"
 echo "KEEP-CLAUDE" >> "$p/CLAUDE.md"
 memory_sha=$(sha "$p/MEMORY.md")
 run "$p" --force
-assert_true "--force redeploy keeps edited agent" grep -q KEEP-AGENT "$p/.claude/agents/security-expert.md"
+assert_true "--force redeploy keeps edited agent" grep -q KEEP-AGENT "$p/.claude/agents/nextjs-specialist.md"
 assert_true "--force redeploy keeps edited CLAUDE.md" grep -q KEEP-CLAUDE "$p/CLAUDE.md"
 assert_eq "--force redeploy keeps MEMORY.md" "$memory_sha" "$(sha "$p/MEMORY.md")"
 
@@ -172,7 +172,7 @@ run "$p" --refresh --apply-pending
 assert_true "--apply-pending never replaces an edited CLAUDE.md with the stock render" grep -q KEEP-CLAUDE "$p/CLAUDE.md"
 assert_true "--apply-pending leaves the CLAUDE.md reference render staged" test -f "$p/.claude/ai-config/pending/CLAUDE.md"
 assert_eq "--apply-pending adopts everything else" "0" "$(find "$p/.claude/ai-config/pending" -type f ! -name CLAUDE.md ! -name AGENTS.md 2>/dev/null | wc -l | tr -d ' ')"
-assert_true "agent edit kept until adopted, now backed up" latest_backup_has "$p" .claude/agents/security-expert.md KEEP-AGENT
+assert_true "agent edit kept until adopted, now backed up" latest_backup_has "$p" .claude/agents/nextjs-specialist.md KEEP-AGENT
 
 p=$(make_next_project)
 run "$p" --force
@@ -261,6 +261,27 @@ run "$p" --force
 rm "$p/.claude/rules/nextjs-patterns.md"
 run "$p" --refresh
 assert_false "refresh does not restore a deleted legacy stack rule" test -f "$p/.claude/rules/nextjs-patterns.md"
+
+# Generic role agents were retired (2026-12); security-reviewer replaces security-expert.
+p=$(make_next_project)
+run "$p" --force
+assert_true "deploy ships security-reviewer to every stack" test -f "$p/.claude/agents/security-reviewer.md"
+assert_false "deploy no longer ships security-expert" test -f "$p/.claude/agents/security-expert.md"
+old_rev=$(git -C "$SCRIPT_DIR" rev-list -1 HEAD -- projects/nextjs/agents/security-expert.md)
+for n in security-expert frontend-architect; do
+  git -C "$SCRIPT_DIR" show "$old_rev:projects/nextjs/agents/$n.md" > "$p/.claude/agents/$n.md"
+done
+echo "KEEP-PERSONA" >> "$p/.claude/agents/frontend-architect.md"
+rm "$p/.claude/agents/security-reviewer.md"
+perl -i -ne 'print unless m{^\.claude/agents/security-reviewer\.md\t}' "$p/.claude/ai-config/manifest.tsv"
+run "$p" --refresh
+assert_false "refresh retires an unedited security-expert" test -f "$p/.claude/agents/security-expert.md"
+assert_true "the retired agent is backed up" latest_backup_has "$p" .claude/agents/security-expert.md "name: security-expert"
+assert_true "refresh keeps an edited retired agent" grep -q KEEP-PERSONA "$p/.claude/agents/frontend-architect.md"
+assert_true "refresh adds security-reviewer to an older project" test -f "$p/.claude/agents/security-reviewer.md"
+rm "$p/.claude/agents/security-reviewer.md"
+run "$p" --refresh
+assert_false "a security-reviewer deleted on purpose stays deleted" test -f "$p/.claude/agents/security-reviewer.md"
 
 # ============================================================================
 echo ""

@@ -2451,7 +2451,7 @@ deploy_orchestrator() {
 
 # orchestrator = false in ai-config.conf: take the pattern back out. The main session goes
 # back to the default model (only an "opus" pin is removed, never a model the developer
-# chose), subagents stop being forced to Sonnet (so Explore drops back to Haiku), and the
+# chose), subagents stop being forced to Sonnet, and the
 # implementer agent and policy block go, since both only describe the Opus/Sonnet split.
 remove_orchestrator() {
   local settings_file="$PROJECT_DIR/.claude/settings.local.json" updated
@@ -2675,6 +2675,53 @@ refresh_common_rules() {
   done
   refresh_engineering_practices_rule
   refresh_stack_rules
+  refresh_agents
+}
+
+# Agents every stack gets (projects/common/agents/), unless the stack ships one of the same name.
+common_agent_sources() {
+  local f
+  for f in "$SCRIPT_DIR"/projects/common/agents/*.md; do
+    [[ -f "$f" && ! -f "$STACK_DIR/agents/$(basename "$f")" ]] && echo "$f"
+  done
+  return 0
+}
+
+# Generic role personas ("frontend architect", "devops engineer"…) retired 2026-12: a fixed
+# org-chart role invites delegating work the main session would do as well with its context
+# intact, and their OWASP/style primers repeat what current models know. The read-only
+# security-reviewer replaces security-expert. Stack specialists stay.
+RETIRED_AGENTS="frontend-architect backend-architect devops-engineer code-quality-specialist performance-auditor security-expert"
+
+# --refresh: add new common agents (missing and not in the manifest, so a deleted one stays
+# deleted), and remove retired agents the developer never edited (backed up first).
+refresh_agents() {
+  local src dest name rel
+  while IFS= read -r src; do
+    [[ -n "$src" ]] || continue
+    dest="$PROJECT_DIR/.claude/agents/$(basename "$src")"
+    if [[ -e "$dest" || -z "$(manifest_get "$(rel_path "$dest")")" ]]; then
+      do_mkdir "$PROJECT_DIR/.claude/agents"
+      do_copy "$src" "$PROJECT_DIR/.claude/agents/"
+    fi
+  done < <(common_agent_sources)
+  for name in $RETIRED_AGENTS; do
+    dest="$PROJECT_DIR/.claude/agents/$name.md"
+    rel=$(rel_path "$dest")
+    [[ -f "$dest" && ! -L "$dest" ]] || continue
+    policy_excluded "$rel" && continue
+    if is_unedited_copy "$dest" "$SCRIPT_DIR/projects/$STACK/agents/$name.md"; then
+      if [[ "$DRY_RUN" == true ]]; then
+        echo -e "  ${YELLOW}[DRY-RUN]${NC} would retire $rel (unedited)"
+      else
+        backup_file "$dest"
+        rm -f "$dest"
+        echo -e "  ${GREEN}✓${NC} Retired $rel (generic role agent; backed up)"
+      fi
+    else
+      echo -e "  ${YELLOW}○${NC} Kept $rel: you edited it (retired upstream; delete it or list it under [exclude])"
+    fi
+  done
 }
 
 # engineering-practices.md arrived after most projects were deployed: add it when missing and
@@ -5748,6 +5795,11 @@ if [[ -d "$STACK_DIR/agents" ]]; then
     fi
   done
 fi
+while IFS= read -r agent_file; do
+  [[ -n "$agent_file" ]] || continue
+  do_mkdir "$PROJECT_DIR/.claude/agents"
+  do_copy "$agent_file" "$PROJECT_DIR/.claude/agents/"
+done < <(common_agent_sources)
 
 # ee-migrate drives the cps_tools add-on and the .admin-scripts/ee-migrate.sh runner, so it is
 # deployed only where they are installed (ee-migrate-install.sh adds them). The committed add-on

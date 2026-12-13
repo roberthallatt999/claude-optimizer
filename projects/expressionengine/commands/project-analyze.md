@@ -79,7 +79,7 @@ Scan `system/user/addons/` for:
 Based on analysis, recommend:
 - Livewire detected → suggest livewire-specialist agent
 - Complex API → suggest api-design-specialist agent
-- No security agent → suggest adding security-expert
+- No security agent → suggest adding security-reviewer
 
 ## Sync Actions
 
@@ -116,7 +116,7 @@ Based on analysis, recommend:
 | CLAUDE.md | ⚠️ Outdated | Update PHP version |
 
 ### Missing Components Recommended
-1. **security-expert agent** - Not present, recommended for all projects
+1. **security-reviewer agent** - Not present, recommended for all projects
 2. **bilingual-content rule** - FR/EN detected
 
 ---
