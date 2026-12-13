@@ -269,7 +269,7 @@ assert_true "deploy ships security-reviewer to every stack" test -f "$p/.claude/
 assert_false "deploy no longer ships security-expert" test -f "$p/.claude/agents/security-expert.md"
 old_rev=$(git -C "$SCRIPT_DIR" rev-list -1 HEAD -- projects/nextjs/agents/security-expert.md)
 for n in security-expert frontend-architect; do
-  git -C "$SCRIPT_DIR" show "$old_rev:projects/nextjs/agents/$n.md" > "$p/.claude/agents/$n.md"
+  git -C "$SCRIPT_DIR" show "$old_rev^:projects/nextjs/agents/$n.md" > "$p/.claude/agents/$n.md"
 done
 echo "KEEP-PERSONA" >> "$p/.claude/agents/frontend-architect.md"
 rm "$p/.claude/agents/security-reviewer.md"
