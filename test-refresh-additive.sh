@@ -293,6 +293,29 @@ git -C "$SCRIPT_DIR" show "$ee_rev^:projects/expressionengine/agents/nextjs-spec
 run "$e" --refresh --stack=expressionengine
 assert_false "EE refresh retires an unedited nextjs-specialist" test -f "$e/.claude/agents/nextjs-specialist.md"
 
+# Write the last shipped version of a removed agent (works before and after the removal is committed).
+put_retired_agent() { # project stack name
+  local path="projects/$2/agents/$3.md" rev
+  rev=$(git -C "$SCRIPT_DIR" rev-list -1 HEAD -- "$path")
+  git -C "$SCRIPT_DIR" show "$rev:$path" > "$1/.claude/agents/$3.md" 2>/dev/null ||
+    git -C "$SCRIPT_DIR" show "$rev^:$path" > "$1/.claude/agents/$3.md"
+}
+# Cross-CMS and duplicate template agents left the EE and WordPress stacks (2026-12).
+assert_false "EE deploy no longer ships wordpress-specialist" test -f "$e/.claude/agents/wordpress-specialist.md"
+assert_true "EE deploy keeps data-migration-specialist" test -f "$e/.claude/agents/data-migration-specialist.md"
+put_retired_agent "$e" expressionengine wordpress-specialist
+put_retired_agent "$e" expressionengine ee-template-expert
+run "$e" --refresh --stack=expressionengine
+assert_false "EE refresh retires an unedited wordpress-specialist" test -f "$e/.claude/agents/wordpress-specialist.md"
+assert_false "EE refresh retires an unedited ee-template-expert" test -f "$e/.claude/agents/ee-template-expert.md"
+assert_true "EE keeps expressionengine-specialist" test -f "$e/.claude/agents/expressionengine-specialist.md"
+w=$(make_next_project)
+run "$w" --force --stack=wordpress
+put_retired_agent "$w" wordpress wordpress-theme-expert
+run "$w" --refresh --stack=wordpress
+assert_false "WordPress refresh retires an unedited wordpress-theme-expert" test -f "$w/.claude/agents/wordpress-theme-expert.md"
+assert_true "WordPress keeps wordpress-specialist" test -f "$w/.claude/agents/wordpress-specialist.md"
+
 # ============================================================================
 echo ""
 echo -e "${CYAN}================================${NC}"
