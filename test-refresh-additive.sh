@@ -332,6 +332,47 @@ rm "$w/.claude/agents/wordpress-specialist.md"
 run "$w" --refresh --stack=wordpress
 assert_false "a stack agent deleted on purpose stays deleted" test -f "$w/.claude/agents/wordpress-specialist.md"
 
+# Project sections: text between <!-- BEGIN PROJECT --> and <!-- END PROJECT --> isn't an edit,
+# and every update carries it into the new version.
+run "$w" --force --stack=wordpress
+sr="$w/.claude/agents/security-reviewer.md"
+printf '\n<!-- BEGIN PROJECT -->\nAdmin lives at /site-admin/; SITE-FACT-1.\n<!-- END PROJECT -->\n' >> "$sr"
+cp "$sr" "$w/with-section.md"
+# Make the shipped part look out of date, as after a new ai-config release.
+perl -0pi -e 's/^# .*\n/# Old heading\n/m' "$sr"
+prev_sha=$(perl -0pe 's/\n<!-- BEGIN PROJECT -->.*?<!-- END PROJECT -->\n//s' "$sr" | shasum -a 256 | cut -d" " -f1)
+perl -i -ne 'print unless m{^\.claude/agents/security-reviewer\.md\t}' "$w/.claude/ai-config/manifest.tsv"
+printf '.claude/agents/security-reviewer.md\t%s\n' "$prev_sha" >> "$w/.claude/ai-config/manifest.tsv"
+run "$w" --refresh --stack=wordpress
+assert_true "a file edited only in project sections updates" cmp -s "$w/with-section.md" "$sr"
+assert_true "and keeps its project section" grep -q SITE-FACT-1 "$sr"
+assert_false "and nothing is staged for it" test -f "$w/.claude/ai-config/pending/.claude/agents/security-reviewer.md"
+run "$w" --refresh --stack=wordpress
+assert_true "a second refresh leaves it alone" cmp -s "$w/with-section.md" "$sr"
+
+# Edited outside a section too: kept and staged; adopting carries the section across.
+echo "LOCAL-EDIT" >> "$sr"
+run "$w" --refresh --stack=wordpress
+assert_true "an edit outside sections is kept" grep -q LOCAL-EDIT "$sr"
+assert_true "and the new version staged" test -f "$w/.claude/ai-config/pending/.claude/agents/security-reviewer.md"
+
+# --apply-pending=PATH adopts only that file.
+echo "OTHER-EDIT" >> "$w/.claude/agents/wordpress-specialist.md"
+run "$w" --refresh --stack=wordpress
+assert_true "a second edited file is staged" test -f "$w/.claude/ai-config/pending/.claude/agents/wordpress-specialist.md"
+run "$w" --refresh --stack=wordpress --apply-pending=.claude/agents/security-reviewer.md
+assert_false "the named file's edit outside sections is replaced" grep -q LOCAL-EDIT "$sr"
+assert_true "its project section is carried across" grep -q SITE-FACT-1 "$sr"
+assert_true "the replaced copy is backed up" latest_backup_has "$w" .claude/agents/security-reviewer.md LOCAL-EDIT
+assert_true "a file not named stays as edited" grep -q OTHER-EDIT "$w/.claude/agents/wordpress-specialist.md"
+assert_true "and stays staged" test -f "$w/.claude/ai-config/pending/.claude/agents/wordpress-specialist.md"
+
+# A retired agent with project sections is never removed.
+put_retired_agent "$w" wordpress wordpress-theme-expert
+printf '\n<!-- BEGIN PROJECT -->\nTHEME-FACT\n<!-- END PROJECT -->\n' >> "$w/.claude/agents/wordpress-theme-expert.md"
+run "$w" --refresh --stack=wordpress
+assert_true "a retired agent with project sections is kept" grep -q THEME-FACT "$w/.claude/agents/wordpress-theme-expert.md"
+
 # ============================================================================
 echo ""
 echo -e "${CYAN}================================${NC}"

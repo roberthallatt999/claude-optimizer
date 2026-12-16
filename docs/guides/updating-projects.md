@@ -44,13 +44,33 @@ path. To compare the two, for example for `CLAUDE.md`:
 diff CLAUDE.md .claude/ai-config/pending/CLAUDE.md
 ```
 
-If you want all the new versions, this swaps them in. It backs up your copies first:
+To take the new version of one file (or several, comma-separated), name it. Your copy is backed up first:
 
 ```bash
-ai-config --refresh --apply-pending --project=.
+ai-config --refresh --apply-pending=.claude/agents/security-reviewer.md --project=.
 ```
 
-If you want only some of them, copy those files over by hand.
+`--apply-pending` with no paths takes every staged file except `CLAUDE.md` and `AGENTS.md`. Name the
+files instead when some of your edits hold facts about the site.
+
+## Keep site-specific text through updates
+
+Put what this project adds to a shipped agent, rule, command or skill in a project section at the end
+of the file:
+
+```markdown
+<!-- BEGIN PROJECT -->
+The control panel is at /site-admin/, not /admin.php. The contact form is the only public write.
+<!-- END PROJECT -->
+```
+
+Text inside project sections doesn't count as an edit. A file changed only there keeps updating, and
+every update (and `--apply-pending`) carries its sections into the new version, in order, at the end of
+the file. A retired agent with a project section is never removed. Edits outside a section still make
+the file "edited": it's kept and the new version is staged.
+
+To move an edited file over: keep the shipped version, put your additions in a project section, then
+run the refresh again. To own a file outright, list it under `[exclude]` in `ai-config.conf`.
 
 ## Make deletions stick
 

@@ -240,6 +240,17 @@ readable text such as `(brand green: not set)` rather than a fake value.
 
 ## Recent Changes
 
+- **Updates that keep site-specific text** — adopting staged updates with `--apply-pending` replaced
+  every edited file wholesale. In the fleet rollout that would have swapped site-written security
+  reviewers (obscured admin paths, a site's one public endpoint) for the generic one. Now:
+  `--apply-pending=PATH[,PATH]` adopts only the named files; and text between
+  `<!-- BEGIN PROJECT -->` and `<!-- END PROJECT -->` in a shipped Markdown file isn't an edit. A
+  file changed only there keeps updating, every update and adoption carries the sections into
+  the new version (appended in order), and a retired agent with a section is never removed.
+  The manifest records the hash without sections (`content_sha`); uninstall and `--doctor`
+  still see the raw file, so they keep it. `--refresh` also updates the stack's own agents
+  that are present (it never did, so projects kept the first version deployed). Guide:
+  `docs/guides/updating-projects.md`. Tests: `test-refresh-additive.sh` (88).
 - **Prompts fitted to Opus 5-generation models** — after Anthropic's "unhobbling agent
   harnesses" guidance and a prompt audit of social.mintoskatingclub.com. Only the prompt side
   changed: the guard, deny/ask rules, scanners, pre-commit check, sandboxes and per-action
