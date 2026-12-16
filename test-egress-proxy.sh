@@ -16,10 +16,32 @@ expect() { # expect <name> <expected> <actual>
   if [ "$2" = "$3" ]; then ok "$1"; else ko "$1 [expected '$2', got '${3:0:200}']"; fi
 }
 
+if [[ "${AI_CONFIG_SKIP_DOCKER_TESTS:-}" == 1 ]]; then
+  echo "SKIP: AI_CONFIG_SKIP_DOCKER_TESTS=1"
+  exit 0
+fi
 if ! docker info >/dev/null 2>&1; then
   echo "SKIP: Docker is not available"
   exit 0
 fi
+
+# Pull every image first, three tries each. Docker Hub's anonymous pull limit (429) says
+# nothing about the proxy, so running out of tries on it is a skip; any other error fails.
+retry_delay="${AI_CONFIG_PULL_RETRY_DELAY:-15}"
+for image in debian:bookworm-slim python:3.12-alpine curlimages/curl:8.11.1; do
+  for try in 1 2 3; do
+    pull_err=$(docker pull -q "$image" 2>&1 >/dev/null) && break
+    if ! grep -qiE '429|too many requests|toomanyrequests|rate limit' <<<"$pull_err"; then
+      echo "FAIL: could not pull $image: $pull_err"
+      exit 1
+    fi
+    if [[ $try -eq 3 ]]; then
+      echo "SKIP: Docker Hub rate-limited the pull of $image (3 tries)"
+      exit 0
+    fi
+    sleep $((retry_delay * try))
+  done
+done
 
 id="ai-egress-test-$$"
 work=$(mktemp -d)

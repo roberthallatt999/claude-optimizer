@@ -219,6 +219,42 @@ else
   echo "SKIP: enclave not installed (Enclave cases)"
 fi
 
+# test-egress-proxy.sh and Docker Hub: a rate-limited pull is a skip, any other pull error a failure.
+fake_bin="$(mktemp -d)"
+cat > "$fake_bin/docker" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  info) exit 0 ;;
+  pull)
+    echo pull >> "$FAKE_DOCKER_LOG"
+    if [[ $FAKE_DOCKER_PULL == ratelimit ]]; then
+      echo 'Error response from daemon: unexpected status from POST request to https://auth.docker.io/token: 429 Too Many Requests' >&2
+    else
+      echo 'Error response from daemon: manifest for debian:bookworm-slim not found: manifest unknown' >&2
+    fi
+    exit 1 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$fake_bin/docker"
+egress_with_fake_docker() { # egress_with_fake_docker <ratelimit|broken>: the suite's output
+  : > "$fake_bin/$1.log"
+  PATH="$fake_bin:$PATH" FAKE_DOCKER_PULL=$1 FAKE_DOCKER_LOG="$fake_bin/$1.log" \
+    AI_CONFIG_PULL_RETRY_DELAY=0 bash "$HERE/test-egress-proxy.sh" 2>&1
+}
+out_ratelimit=$(egress_with_fake_docker ratelimit); rc_ratelimit=$?
+out_broken=$(egress_with_fake_docker broken); rc_broken=$?
+pulls_ratelimit=$(wc -l < "$fake_bin/ratelimit.log" | tr -d ' ')
+[[ $rc_ratelimit -eq 0 && $out_ratelimit == *"SKIP: Docker Hub"* ]] \
+  && ok "egress test: a Docker Hub rate limit skips instead of failing" \
+  || ko "egress test: rate limit gave exit $rc_ratelimit: ${out_ratelimit:0:200}"
+[[ $pulls_ratelimit -eq 3 ]] && ok "egress test: a rate-limited pull is tried three times" \
+  || ko "egress test: rate-limited pull tried $pulls_ratelimit times, expected 3"
+[[ $rc_broken -ne 0 && $out_broken == *"FAIL"* && $out_broken != *SKIP* ]] \
+  && ok "egress test: any other pull error still fails" \
+  || ko "egress test: a broken pull gave exit $rc_broken: ${out_broken:0:200}"
+rm -rf "$fake_bin"
+
 # Printed last so run-tests.sh's 30-line tail shows why the Mac-side script stopped.
 if [[ -n "${egress_diag:-}" ]]; then
   printf '\negress-credentials.sh wrote no token file; it said:\n%s\n' "$egress_diag"
