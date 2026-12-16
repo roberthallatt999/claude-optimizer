@@ -191,7 +191,7 @@ awk -F'\t' -v idsfile="$work/ids.sorted" '
   END { flush() }
 ' "$work/edges.sorted"
 
-if awk -F'\t' '$2 != "channel" && $2 != "section" && $2 != "addon"' "$work/edges.sorted" | grep -q .; then
+if [[ -n "$(awk -F'\t' '$2 != "channel" && $2 != "section" && $2 != "addon"' "$work/edges.sorted")" ]]; then
   printf '\n# Included by\n\n'
   awk -F'\t' '$2 != "channel" && $2 != "section" && $2 != "addon" { print $3 "\t" $1 }' "$work/edges.sorted" \
     | LC_ALL=C sort -u \

@@ -143,7 +143,7 @@ start_proxy() { # start_proxy: proxy trusting the fake upstream's CA (stands in 
     --entrypoint sh "$id-image" -c 'update-ca-certificates >/dev/null 2>&1; exec /usr/local/sbin/egress-proxy.sh' \
     >/dev/null || return 1
   for _ in $(seq 1 40); do
-    docker logs "$id-proxy" 2>&1 | grep -q 'Accepting ' && return 0
+    grep -q 'Accepting ' <<<"$(docker logs "$id-proxy" 2>&1)" && return 0
     sleep 0.5
   done
   docker logs "$id-proxy" 2>&1 | tail -20

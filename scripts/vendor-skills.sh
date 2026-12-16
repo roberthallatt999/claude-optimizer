@@ -97,7 +97,7 @@ build_skill() {
   [[ $n -gt 0 ]] || { echo "Unknown skill: $name" >&2; return 1; }
 
   # Claude Code would load a nested SKILL.md as a second skill.
-  if find "$stage" -mindepth 2 -name SKILL.md | grep -q .; then
+  if [[ -n "$(find "$stage" -mindepth 2 -name SKILL.md)" ]]; then
     echo "$name: upstream nests another SKILL.md; check its layout by hand" >&2; return 1
   fi
   if [[ -f "$PATCHES/$name.patch" ]]; then
@@ -106,7 +106,7 @@ build_skill() {
     find "$stage" \( -name '*.orig' -o -name '*.rej' \) -delete
     echo "patch=vendor/patches/$name.patch" >> "$stage/upstream/SOURCE"
   fi
-  head -1 "$stage/SKILL.md" | grep -qx -- '---' || { echo "$name: SKILL.md has no frontmatter" >&2; return 1; }
+  [[ "$(head -1 "$stage/SKILL.md")" == "---" ]] || { echo "$name: SKILL.md has no frontmatter" >&2; return 1; }
 
   dir="$(skill_dir_for_tier "$tier")/$name"
   mkdir -p "$(dirname "$dir")"
