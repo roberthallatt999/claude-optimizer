@@ -181,12 +181,15 @@ report_suite() {
   local suite="$1" status="$2" secs="$3" log plain passed failed detail
   log="$LOG_DIR/${suite%.sh}.log"
   plain="$(LC_ALL=C sed "s/${ESC}\\[[0-9;]*m//g" "$log")"
-  # Summary formats in use: "All N tests passed", "PASS: N" / "FAIL: N", "name: N passed, M failed".
+  # Summary formats in use: "All N tests passed", "PASS: N" / "FAIL: N", "[name: ]N passed, M failed",
+  # "Passed: N  Failed: M".
   passed="$(LC_ALL=C sed -nE 's/.*All ([0-9]+) tests passed.*/\1/p' <<< "$plain" | tail -n 1)"
   [[ -n "$passed" ]] || passed="$(LC_ALL=C sed -nE 's/^[[:space:]]*PASS: ([0-9]+)[[:space:]]*$/\1/p' <<< "$plain" | tail -n 1)"
-  [[ -n "$passed" ]] || passed="$(LC_ALL=C sed -nE 's/^[A-Za-z0-9_-]+: ([0-9]+) passed, [0-9]+ failed$/\1/p' <<< "$plain" | tail -n 1)"
+  [[ -n "$passed" ]] || passed="$(LC_ALL=C sed -nE 's/^([A-Za-z0-9_-]+: )?([0-9]+) passed, [0-9]+ failed$/\2/p' <<< "$plain" | tail -n 1)"
+  [[ -n "$passed" ]] || passed="$(LC_ALL=C sed -nE 's/^Passed: ([0-9]+)[[:space:]]+Failed: [0-9]+[[:space:]]*$/\1/p' <<< "$plain" | tail -n 1)"
   failed="$(LC_ALL=C sed -nE 's/^[[:space:]]*FAIL: ([0-9]+)[[:space:]]*$/\1/p' <<< "$plain" | tail -n 1)"
-  [[ -n "$failed" ]] || failed="$(LC_ALL=C sed -nE 's/^[A-Za-z0-9_-]+: [0-9]+ passed, ([0-9]+) failed$/\1/p' <<< "$plain" | tail -n 1)"
+  [[ -n "$failed" ]] || failed="$(LC_ALL=C sed -nE 's/^([A-Za-z0-9_-]+: )?[0-9]+ passed, ([0-9]+) failed$/\2/p' <<< "$plain" | tail -n 1)"
+  [[ -n "$failed" ]] || failed="$(LC_ALL=C sed -nE 's/^Passed: [0-9]+[[:space:]]+Failed: ([0-9]+)[[:space:]]*$/\1/p' <<< "$plain" | tail -n 1)"
 
   [[ -n "$passed" ]] && TESTS_PASSED=$((TESTS_PASSED + passed))
   [[ -n "$failed" ]] && TESTS_FAILED=$((TESTS_FAILED + failed))

@@ -68,5 +68,16 @@ check "a bad --jobs value is a usage error" '[[ $rc0 -eq 2 && $rcx -eq 2 ]]'
 check "-jN and --jobs=N are accepted" '"$R/run-tests.sh" -j2 alpha >/dev/null 2>&1 && "$R/run-tests.sh" --jobs=2 alpha >/dev/null 2>&1'
 
 echo ""
+suite delta   'printf "Passed: \033[0;32m5\033[0m  Failed: \033[0;31m0\033[0m\n"'
+suite epsilon 'echo "PASS: one"; echo "6 passed, 0 failed"'
+out=$("$R/run-tests.sh" delta epsilon 2>&1)
+check "'Passed: N  Failed: M' is counted, colour codes and all" '[[ "$out" == *"test-delta.sh — 5 passed"* ]]'
+check "a bare 'N passed, M failed' is counted" '[[ "$out" == *"test-epsilon.sh — 6 passed"* ]]'
+check "both add to the totals" '[[ "$out" == *"Tests:  11 passed, 0 failed"* ]]'
+suite eta 'echo "Passed: 1  Failed: 2"; exit 1'
+suite theta 'echo "3 passed, 4 failed"; exit 1'
+out=$("$R/run-tests.sh" eta theta 2>&1)
+check "their failures are counted" '[[ "$out" == *"test-eta.sh — 2 failed"* && "$out" == *"test-theta.sh — 4 failed"* ]]'
+
 echo "run-tests: $pass passed, $fail failed"
 [[ $fail -eq 0 ]]
