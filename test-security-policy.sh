@@ -211,7 +211,7 @@ echo -e "\n${CYAN}=== Template hygiene ===${NC}\n"
 
 missing=""
 for f in "$SCRIPT_DIR"/projects/*/agents/*.md; do
-  head -1 "$f" | grep -q '^---$' && grep -q '^name: ' "$f" && grep -q '^description: ' "$f" || missing="$missing ${f#"$SCRIPT_DIR"/projects/}"
+  grep -q '^---$' <<<"$(head -1 "$f")" && grep -q '^name: ' "$f" && grep -q '^description: ' "$f" || missing="$missing ${f#"$SCRIPT_DIR"/projects/}"
 done
 assert_eq "every subagent has name + description frontmatter" "" "$missing"
 
@@ -224,7 +224,7 @@ assert_eq "stack settings carry no deny list, hooks, or git push allow" "" "$bad
 unscoped=""
 for f in "$SCRIPT_DIR"/projects/*/rules/*.md; do
   case "$f" in */common/rules/token-optimization.md|*/custom/rules/coding-standards.md) continue ;; esac
-  head -1 "$f" | grep -q '^---$' || unscoped="$unscoped ${f#"$SCRIPT_DIR"/projects/}"
+  grep -q '^---$' <<<"$(head -1 "$f")" || unscoped="$unscoped ${f#"$SCRIPT_DIR"/projects/}"
 done
 assert_eq "stack rules are path-scoped" "" "$unscoped"
 

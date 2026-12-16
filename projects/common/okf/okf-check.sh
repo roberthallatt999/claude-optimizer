@@ -92,8 +92,8 @@ while IFS= read -r hit; do
   warn "${hit#"$bundle"/}: looks like a real credential — remove it and record only the variable name"
 done < <( { grep -rlIE -e "$secret_pattern" "$bundle" 2>/dev/null
             while IFS= read -r f; do
-              grep -IiE -e "$secret_assign" -- "$f" 2>/dev/null \
-                | grep -qviE -e "$secret_placeholder" && printf '%s\n' "$f"
+              assigns=$(grep -IiE -e "$secret_assign" -- "$f" 2>/dev/null) || continue
+              grep -qviE -e "$secret_placeholder" <<<"$assigns" && printf '%s\n' "$f"
             done < <(find "$bundle" -type f 2>/dev/null)
           } | LC_ALL=C sort -u )
 

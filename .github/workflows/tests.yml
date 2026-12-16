@@ -18,6 +18,10 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+        with:
+          # test-refresh-additive.sh reads retired agents and older shipped
+          # versions from this repo's history; a shallow clone has none.
+          fetch-depth: 0
 
       - name: Install jq and shellcheck (macOS)
         if: runner.os == 'macOS'

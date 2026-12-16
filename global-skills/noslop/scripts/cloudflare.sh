@@ -392,7 +392,7 @@ cmd_passcode() {
   local name=${1:-} code token body
   valid_name "$name" || die "usage: $0 passcode <name>"
   load_config
-  cut -f1 <<<"$(share_pages)" | grep -qx -- "$name" \
+  grep -qx -- "$name" <<<"$(cut -f1 <<<"$(share_pages)")" \
     || die "$name is not a deployed page on $CLOUDFLARE_SHARE_DOMAIN - deploy it first"
   code=$(make_passcode)
   token=$(read_token) && [ -n "$token" ] || die "no API token in $(token_store) - run: $0 setup"
@@ -481,7 +481,7 @@ cmd_delete() {
   valid_name "$name" || die "usage: $0 delete <name>"
   load_config
   acct=$CLOUDFLARE_ACCOUNT_ID
-  cut -f1 <<<"$(share_pages)" | grep -qx -- "$name" \
+  grep -qx -- "$name" <<<"$(cut -f1 <<<"$(share_pages)")" \
     || die "$name is not a page on $CLOUDFLARE_SHARE_DOMAIN - nothing deleted"
   zone=$(zone_id)
   for id in $(api_get "/zones/$zone/workers/routes" | jq -r --arg n "$name" '.result[]? | select(.script == $n) | .id'); do
