@@ -2712,6 +2712,14 @@ refresh_agents() {
       do_copy "$src" "$PROJECT_DIR/.claude/agents/"
     fi
   done < <(common_agent_sources)
+  # The stack's own agents: update copies that are present (unedited → replaced with a backup,
+  # edited → new version staged in pending/). A missing one stays missing: projects curate agents.
+  for src in "$STACK_DIR"/agents/*.md; do
+    [[ -f "$src" ]] || continue
+    dest="$PROJECT_DIR/.claude/agents/$(basename "$src")"
+    [[ -L "$dest" ]] && continue
+    [[ -e "$dest" ]] && do_copy "$src" "$PROJECT_DIR/.claude/agents/"
+  done
   for name in $RETIRED_AGENTS; do
     case "$name" in
       */*) [[ "${name%%/*}" == "$STACK" ]] || continue; name="${name#*/}" ;;
