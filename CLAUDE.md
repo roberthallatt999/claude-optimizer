@@ -307,7 +307,7 @@ readable text such as `(brand green: not set)` rather than a fake value.
   into this repo) and a run-scoped `AI_CONFIG_CLAUDE_DIR`, linked once before any suite starts,
   so parallel deploys never race on skill links and tests never write to `~/.claude`. Works on
   bash 3.2 (polls instead of `wait -n`). It also counts the `name: N passed, M failed` summary
-  format. Tests: `test-run-tests.sh` (19).
+  format. Tests: `test-run-tests.sh` (23).
 - **Dev container review** — `ai-devcontainer.py --json` (kit 2.2.0, `devcontainer-kit/review.py`)
   prints a read-only fact sheet per project (a list with `--root`): stack, integrations, the
   extensions and settings the kit would generate next to `devcontainer.json` on disk, allowed
