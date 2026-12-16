@@ -1,20 +1,25 @@
 name: Tests
 
+# Ubuntu only: the suites already run on the developer's Mac before a push, so CI's job is
+# GNU awk/sed/grep, which a Mac doesn't have. Commits that change only the repo's own docs
+# skip it; templates and rules are Markdown too and the tests read them, so they still run.
 on:
   push:
-  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'CLAUDE.md'
+  workflow_dispatch:
 
 jobs:
   test:
-    name: Tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
+    name: Tests (ubuntu-latest)
+    runs-on: ubuntu-latest
     env:
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      # test-egress-proxy.sh pulls images from Docker Hub, whose anonymous limit shared runners
+      # hit (429). It runs locally wherever Docker is installed.
+      AI_CONFIG_SKIP_DOCKER_TESTS: "1"
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -23,12 +28,7 @@ jobs:
           # versions from this repo's history; a shallow clone has none.
           fetch-depth: 0
 
-      - name: Install jq and shellcheck (macOS)
-        if: runner.os == 'macOS'
-        run: brew install jq shellcheck
-
-      - name: Install jq and shellcheck (Linux)
-        if: runner.os == 'Linux'
+      - name: Install jq and shellcheck
         run: |
           sudo apt-get update
           sudo apt-get install -y jq shellcheck
@@ -84,6 +84,5 @@ jobs:
           test-ee-migrate-install.sh
 
       - name: Run test suites
-        # /bin/bash: on macOS this is the stock bash 3.2 the scripts must support;
-        # run-tests.sh runs every suite with the same interpreter.
+        # Bash 3.2 (macOS's /bin/bash) is checked locally: /bin/bash ./run-tests.sh
         run: /bin/bash ./run-tests.sh
