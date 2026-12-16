@@ -119,7 +119,7 @@ superpowers/
 test-*.sh                     # 29 test suites, each independently runnable
 run-tests.sh                  # Runs every test-*.sh suite, or a selected subset
 ai-config-fleet.sh            # --doctor / --refresh / --list across many projects
-.github/workflows/tests.yml   # CI: runs the suites on macOS + Ubuntu, plus shellcheck
+.github/workflows/tests.yml   # CI: Ubuntu suites + shellcheck on pushes to main (Docker suite skipped)
 ```
 
 ## Memory System
