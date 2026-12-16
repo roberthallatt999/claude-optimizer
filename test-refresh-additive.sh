@@ -316,6 +316,22 @@ run "$w" --refresh --stack=wordpress
 assert_false "WordPress refresh retires an unedited wordpress-theme-expert" test -f "$w/.claude/agents/wordpress-theme-expert.md"
 assert_true "WordPress keeps wordpress-specialist" test -f "$w/.claude/agents/wordpress-specialist.md"
 
+# Refresh updates the stack's own agents that are present (it used to leave them at the
+# version first deployed), stages edited ones, and doesn't re-add a deleted one.
+spec=projects/wordpress/agents/wordpress-specialist.md
+prev=$(git -C "$SCRIPT_DIR" log --format=%H -2 -- "$spec" | tail -n 1)
+git -C "$SCRIPT_DIR" show "$prev:$spec" > "$w/.claude/agents/wordpress-specialist.md"
+perl -i -ne 'print unless m{^\.claude/agents/wordpress-specialist\.md\t}' "$w/.claude/ai-config/manifest.tsv"
+run "$w" --refresh --stack=wordpress
+assert_true "refresh updates an unedited older stack agent" cmp -s "$SCRIPT_DIR/$spec" "$w/.claude/agents/wordpress-specialist.md"
+echo "KEEP-SPECIALIST" >> "$w/.claude/agents/wordpress-specialist.md"
+run "$w" --refresh --stack=wordpress
+assert_true "refresh keeps an edited stack agent" grep -q KEEP-SPECIALIST "$w/.claude/agents/wordpress-specialist.md"
+assert_true "and stages the new version" test -f "$w/.claude/ai-config/pending/.claude/agents/wordpress-specialist.md"
+rm "$w/.claude/agents/wordpress-specialist.md"
+run "$w" --refresh --stack=wordpress
+assert_false "a stack agent deleted on purpose stays deleted" test -f "$w/.claude/agents/wordpress-specialist.md"
+
 # ============================================================================
 echo ""
 echo -e "${CYAN}================================${NC}"
