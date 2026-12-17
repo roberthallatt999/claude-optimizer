@@ -28,8 +28,17 @@
 # Its stamps live in the relay's state folder, out of the container's reach (a forged
 # rehearsal stamp would unlock prod apply). rehearse and apply ask first in a dialog; status doesn't.
 #
+# `ddev upgrade <local|staging|prod>` and `ddev sync prod` run the project's
+# .admin-scripts/upgrade.sh and sync.sh the same way: the approved copy only, with the developer's
+# SSH. upgrade staging/prod and sync ask first; the relay, never the request, adds --yes, because
+# the Allow click replaces the script's typed confirmation. sync takes a DDEV snapshot first.
+# `sync.sh dev` pushes local data to staging, so it isn't relayed. A file the script sources
+# (FUNCTIONS=…; . $FUNCTIONS/x.sh) is pinned by hash at approval, and must stay outside the
+# project and every folder mounted into a container. One database job per project at a time.
+#
 # Modes: --serve (ensure-ddev.sh starts it detached), --ping (prints the running version),
-# --approve-ee-migrate [project…] (in a terminal on the Mac; no project = every one with a script).
+# --approve <ee-migrate|upgrade|sync> [project…] (in a terminal on the Mac; no project = every
+# one with that script; --approve-ee-migrate is the old spelling).
 # State and audit log: ~/.cache/ai-devcontainer/relay/. macOS's own perl, core modules only.
 use strict;
 use warnings;
@@ -40,7 +49,7 @@ use File::Basename qw(dirname);
 use IO::Socket::INET;
 use POSIX qw(strftime);
 
-our $VERSION = 4;
+our $VERSION = 5;
 my $PORT = $ENV{AI_DEVCONTAINER_RELAY_PORT} || $ENV{CPS_DDEV_RELAY_PORT} || 20090;
 my $STATE = "$ENV{HOME}/.cache/ai-devcontainer/relay";
 my $TOKENS = "$STATE/tokens";
@@ -58,6 +67,10 @@ my $DOMAIN = qr/^\.?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 my %UNBLOCKABLE = map { $_ => 1 } qw(api.anthropic.com claude.ai claude.com platform.claude.com downloads.claude.ai);
 # Tests only: answer the dialog without showing it. Ignored on the real relay's port.
 my $ASSUME = ($PORT != 20090) ? ($ENV{AI_DEVCONTAINER_RELAY_ASSUME} // $ENV{CPS_DDEV_RELAY_ASSUME} // '') : '';
+# Tests only: the ddev the relay itself calls for its safety snapshot. Ignored on the real port.
+my $DDEV = ($PORT != 20090 && ($ENV{AI_DEVCONTAINER_RELAY_DDEV} // '') =~ m{^/}) ? $ENV{AI_DEVCONTAINER_RELAY_DDEV} : 'ddev';
+# Scripts the relay runs from their approved copies, all in the project's .admin-scripts/.
+my %SCRIPTS = map { $_ => 1 } qw(ee-migrate upgrade sync);
 
 $ENV{PATH} = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -70,8 +83,14 @@ if ($mode eq '--ping') {
     print "$1\n";
     exit 0;
 }
-if ($mode eq '--approve-ee-migrate') { approve_ee_migrate(@ARGV); exit 0; }
-die "usage: $0 --serve | --ping | --approve-ee-migrate [project...]\n" unless $mode eq '--serve';
+if ($mode eq '--approve-ee-migrate') { approve('ee-migrate', @ARGV); exit 0; }
+if ($mode eq '--approve') {
+    my $script = shift @ARGV // '';
+    die "usage: $0 --approve <ee-migrate|upgrade|sync> [project...]\n" unless $SCRIPTS{$script};
+    approve($script, @ARGV);
+    exit 0;
+}
+die "usage: $0 --serve | --ping | --approve <ee-migrate|upgrade|sync> [project...]\n" unless $mode eq '--serve';
 serve();
 
 sub log_line {
@@ -206,18 +225,23 @@ sub handle {
         }
         log_line("$project ALLOWED ddev $request  (in the dialog)");
     }
-    if ($confirm && !$opts->{no_snapshot}) {
-        my $snap = 'relay-before-' . $args[0] . '-' . strftime('%Y%m%d-%H%M%S', localtime);
-        print $sock "ddev (relay): taking snapshot $snap first\n";
-        if (run($sock, $root, {}, 'ddev', 'snapshot', '--name', $snap) != 0) {
-            log_line("$project FAILED  ddev $request  (safety snapshot failed)");
-            reply_exit($sock, 1, 'the safety snapshot failed, so nothing was changed');
-        }
-    }
     my $lock;
     if ($opts->{lock}) {
         $lock = take_lock($opts->{lock});
-        reply_exit($sock, 1, "another ddev $args[0] for $project is still running; wait for it to finish") unless $lock;
+        unless ($lock) {
+            log_line("$project DENIED  ddev $request  (another database job is running)");
+            reply_exit($sock, 1, "another database job for $project (ee-migrate, upgrade or sync) is still running; "
+                                 . 'wait for it to finish');
+        }
+    }
+    if ($confirm && !$opts->{no_snapshot}) {
+        my $snap = 'relay-before-' . $args[0] . '-' . strftime('%Y%m%d-%H%M%S', localtime);
+        print $sock "ddev (relay): taking snapshot $snap first\n";
+        if (run($sock, $root, {}, $DDEV, 'snapshot', '--name', $snap) != 0) {
+            rmdir_lock($lock) if $lock;
+            log_line("$project FAILED  ddev $request  (safety snapshot failed)");
+            reply_exit($sock, 1, 'the safety snapshot failed, so nothing was changed');
+        }
     }
     log_line("$project RUN     ddev $request");
     my $code = run($sock, $root, $opts->{env} || {}, @$argv);
@@ -331,17 +355,33 @@ sub plan {
     }
 
     return plan_ee_migrate($project, $root, @rest) if $verb eq 'ee-migrate';
+    return plan_upgrade($project, $root, @rest) if $verb eq 'upgrade';
+    return plan_sync($project, $root, @rest) if $verb eq 'sync';
 
     return (undef, undef, "ddev $verb is not allowed from the sandbox; run it in a terminal on the Mac");
 }
 
-sub approved_copy { return "$APPROVED/$_[0]/ee-migrate.sh"; }
-sub approve_hint { return "on the Mac, run: perl ~/.cache/ai-devcontainer/relay/ddev-relay.pl --approve-ee-migrate $_[0]"; }
+sub approved_copy { my ($project, $script) = @_; return "$APPROVED/$project/$script.sh"; }
+# "<sha256>\t<path>" per file the approved copy sources, and a copy of each for the next diff.
+sub approved_pins { my ($project, $script) = @_; return "$APPROVED/$project/$script.pins"; }
+sub approved_source {
+    my ($project, $script, $path) = @_;
+    (my $name = $path) =~ s{[^A-Za-z0-9_.-]}{_}g;
+    return "$APPROVED/$project/$script.source.$name";
+}
+sub approve_hint {
+    my ($project, $script) = @_;
+    return "on the Mac, run: perl ~/.cache/ai-devcontainer/relay/ddev-relay.pl --approve $script $project";
+}
 
-# Symlinks in these folders could point a file ee-migrate.sh writes (the downloaded dump, stamps,
-# baselines) at any path on the Mac.
+# Symlinks here could point a file a relayed script writes at any path on the Mac: ee-migrate's
+# dump, stamps and baselines, sync's dump in .admin-scripts, and sync's rsync into public/uploads
+# and public/images (rsync writes through a destination folder that is a link).
 sub symlink_in {
     my ($root) = @_;
+    for my $path ("$root/public", "$root/public/uploads", "$root/public/images") {
+        return $path if -l $path;
+    }
     for my $dir ("$root/.admin-scripts", "$root/.admin-scripts/.ee-migrate") {
         return $dir if -l $dir;
         next unless -d $dir;
@@ -352,6 +392,136 @@ sub symlink_in {
         }
     }
     return undef;
+}
+
+# Files a script sources: `FUNCTIONS=/dir` then `. $FUNCTIONS/x.sh` (or `source`, quoted or
+# braced). Returns (paths, undef) or (undef, error): a source line that doesn't resolve to a fixed
+# absolute path is an error, so nothing unpinned can run.
+sub sourced_files {
+    my ($text) = @_;
+    my (%vars, @files);
+    for my $line (split /\n/, $text) {
+        if ($line =~ m{^\s*([A-Z_][A-Z0-9_]*)=("?)(/[^"\s;\$`]*)\2\s*(?:#.*)?$}) { $vars{$1} = $3; next; }
+        next unless $line =~ /^\s*(?:\.|source)\s+(\S+)/;
+        my $arg = $1;
+        $arg =~ s/^"(.*)"$/$1/;
+        $arg =~ s/\$\{?([A-Z_][A-Z0-9_]*)\}?/exists $vars{$1} ? $vars{$1} : "\0"/ge;
+        return (undef, "can't tell which file this line sources: $line") if $arg =~ /[\0\$`]/ || $arg !~ m{^/};
+        push @files, $arg;
+    }
+    return (\@files, undef);
+}
+
+# Mac folders the project's container mounts (.devcontainer/mounts.conf, second field).
+sub mounted_folders {
+    my ($root) = @_;
+    open(my $fh, '<', "$root/.devcontainer/mounts.conf") or return ();
+    my @dirs;
+    while (my $line = <$fh>) {
+        next if $line =~ /^\s*(#|$)/;
+        my (undef, $dir) = split /\t/, $line;
+        next unless defined $dir && length $dir;
+        $dir =~ s/^~/$ENV{HOME}/;
+        my $real = abs_path($dir);
+        push @dirs, $real if defined $real;
+    }
+    return @dirs;
+}
+
+# Why a sourced file can't be trusted, or undef: the container must not be able to write it.
+sub source_problem {
+    my ($root, $path) = @_;
+    return "$path is a symlink" if -l $path;
+    return "$path is missing" unless -f $path;
+    my $real = abs_path($path);
+    return "$path is inside the project, which the container can edit" if $real eq $root || inside($root, $real);
+    for my $dir (mounted_folders($root)) {
+        return "$path is in $dir, which is mounted into a container" if $real eq $dir || inside($dir, $real);
+    }
+    return undef;
+}
+
+# Checks the repo's script against its approved copy, and every file it sources against its pin.
+# Returns (approved copy, undef) or (undef, error).
+sub approved_script {
+    my ($project, $root, $script) = @_;
+    my $file = "$root/.admin-scripts/$script.sh";
+    return (undef, "$project has no .admin-scripts/$script.sh") unless -f $file && !-l $file;
+    my $link = symlink_in($root);
+    return (undef, "refused, $link is a symlink") if defined $link;
+    my $approved = approved_copy($project, $script);
+    my $have = slurp_raw($approved);
+    return (undef, "${project}'s $script.sh isn't approved yet; " . approve_hint($project, $script)) unless defined $have;
+    my $now = slurp_raw($file);
+    return (undef, "${project}'s $script.sh changed since it was approved; " . approve_hint($project, $script)
+                   . ' (it shows the diff)') unless defined $now && $now eq $have;
+    my ($sources, $error) = sourced_files($have);
+    return (undef, "refused, $script.sh: $error") if $error;
+    my %pin = map { my ($sha, $path) = split /\t/, $_, 2; defined $path ? ($path => $sha) : () }
+              split /\n/, (slurp_raw(approved_pins($project, $script)) // '');
+    for my $path (@$sources) {
+        my $problem = source_problem($root, $path);
+        return (undef, "refused, $problem") if $problem;
+        my $data = slurp_raw($path);
+        return (undef, "$path changed since $script.sh was approved; " . approve_hint($project, $script))
+            unless defined $pin{$path} && defined $data && sha256_hex($data) eq $pin{$path};
+    }
+    return ($approved, undef);
+}
+
+# A domain the approved script names (PRODUCTION_DOMAIN="…"), for the dialog; '' if none.
+sub site_domain {
+    my ($text, $name) = @_;
+    my ($value) = $text =~ /^\Q$name\E="([^"]*)"/m;
+    return defined $value && $value =~ $DOMAIN ? $value : '';
+}
+
+sub site_script_env {
+    return { AI_DEVCONTAINER_VIA_RELAY => '1', CPS_VIA_RELAY => '1', EE_UPGRADE_ASSUME_YES => undef,
+             BASH_ENV => undef, ENV => undef };
+}
+
+sub plan_upgrade {
+    my ($project, $root, @rest) = @_;
+    return (undef, undef, 'ddev upgrade: leave out --yes; the relay adds it after you click Allow on the Mac')
+        if grep { $_ eq '--yes' || $_ eq '-y' } @rest;
+    return (undef, undef, 'ddev upgrade: allowed are `ddev upgrade local`, `ddev upgrade staging`, `ddev upgrade prod`')
+        unless @rest == 1 && $rest[0] =~ /^(local|staging|prod)$/;
+    my $target = $rest[0];
+    my ($approved, $error) = approved_script($project, $root, 'upgrade');
+    return (undef, undef, "ddev upgrade: $error") if $error;
+    my $text = slurp_raw($approved);
+    my $opts = { no_snapshot => 1, env => site_script_env(), lock => "$project.db-job",
+                 note => 'Runs upgrade.sh on the Mac with your SSH.' };
+    return (['bash', $approved, 'local'], undef, undef, $opts) if $target eq 'local';
+    if ($target eq 'staging') {
+        my $domain = site_domain($text, 'STAGING_DOMAIN');
+        return (undef, undef, "ddev upgrade: $project has no staging site (its upgrade.sh sets no STAGING_DOMAIN)")
+            unless $domain;
+        return (['bash', $approved, 'dev', '--yes'],
+                "Upgrade ExpressionEngine on staging ($domain) for $project? upgrade.sh backs up the staging "
+                . 'database first, then runs eecli update there.', undef, $opts);
+    }
+    my $domain = site_domain($text, 'PRODUCTION_DOMAIN');
+    return (['bash', $approved, 'prod', '--yes'],
+            'Upgrade ExpressionEngine on PRODUCTION' . ($domain ? " ($domain)" : '') . " for $project? "
+            . 'upgrade.sh backs up the production database first, then runs eecli update there.', undef, $opts);
+}
+
+sub plan_sync {
+    my ($project, $root, @rest) = @_;
+    return (undef, undef, 'ddev sync staging is not relayed: sync.sh dev pushes your local database and files '
+                          . 'to staging. Run it in a terminal on the Mac.') if @rest == 1 && $rest[0] =~ /^(staging|dev)$/;
+    return (undef, undef, 'ddev sync: allowed is `ddev sync prod` (copies production into local DDEV)')
+        unless @rest == 1 && $rest[0] eq 'prod';
+    my ($approved, $error) = approved_script($project, $root, 'sync');
+    return (undef, undef, "ddev sync: $error") if $error;
+    my $domain = site_domain(slurp_raw($approved), 'PRODUCTION_DOMAIN');
+    # sync.sh with no argument is the production pull.
+    return (['bash', $approved],
+            "Replace the local $project database and uploads with a copy of production" . ($domain ? " ($domain)" : '')
+            . '? A DDEV snapshot is taken first.', undef,
+            { env => site_script_env(), lock => "$project.db-job", note => 'Runs sync.sh on the Mac with your SSH.' });
 }
 
 sub plan_ee_migrate {
@@ -375,17 +545,8 @@ sub plan_ee_migrate {
         return (undef, undef, $usage);
     }
 
-    my $script = "$root/.admin-scripts/ee-migrate.sh";
-    return (undef, undef, "ddev ee-migrate: $project has no .admin-scripts/ee-migrate.sh") unless -f $script && !-l $script;
-    my $link = symlink_in($root);
-    return (undef, undef, "ddev ee-migrate: refused, $link is a symlink") if defined $link;
-    my $approved = approved_copy($project);
-    my $have = slurp_raw($approved);
-    return (undef, undef, "ddev ee-migrate: ${project}'s ee-migrate.sh isn't approved yet; " . approve_hint($project))
-        unless defined $have;
-    my $now = slurp_raw($script);
-    return (undef, undef, "ddev ee-migrate: ${project}'s ee-migrate.sh changed since it was approved; "
-                          . approve_hint($project) . ' (it shows the diff)') unless defined $now && $now eq $have;
+    my ($approved, $error) = approved_script($project, $root, 'ee-migrate');
+    return (undef, undef, "ddev ee-migrate: $error") if $error;
 
     my $stamps = "$STATE/ee-migrate-stamps/$project";
     make_path($stamps, { mode => 0700 });
@@ -403,10 +564,11 @@ sub plan_ee_migrate {
         $note = 'Runs ee-migrate.sh on the Mac with your SSH.';
     }
     return (['bash', $approved, @pass], $confirm, undef,
-            { no_snapshot => 1, note => $note, env => \%env, lock => "$project.ee-migrate" });
+            { no_snapshot => 1, note => $note, env => \%env, lock => "$project.db-job" });
 }
 
-# One ee-migrate run per project at a time (rehearse snapshots and restores the DDEV database).
+# One database job per project at a time: ee-migrate, upgrade and sync can each touch the DDEV
+# database (rehearse snapshots and restores it), so they share "<project>.db-job" (not ".db": that looks like a database file).
 sub take_lock {
     my ($name) = @_;
     my $dir = "$STATE/locks/$name";
@@ -436,9 +598,22 @@ sub without_site_config {
     return $text;
 }
 
-sub approve_ee_migrate {
-    my @projects = @_;
-    open(my $tty, '+<', '/dev/tty') or die "--approve-ee-migrate asks you to confirm: run it in a terminal on the Mac\n";
+sub write_private {
+    my ($path, $data) = @_;
+    my $tmp = "$path.new.$$";
+    open(my $out, '>:raw', $tmp) or die "cannot write $tmp: $!\n";
+    print $out $data;
+    close $out or die "cannot write $tmp: $!\n";
+    chmod 0600, $tmp;
+    rename $tmp, $path or die "cannot save $path: $!\n";
+}
+
+# --approve <script> [project…]: in a terminal on the Mac. Shows what changed since the last
+# approval (the script and every file it sources), asks [y/N] on /dev/tty, and stores the copies
+# the relay will run and compare against.
+sub approve {
+    my ($script, @projects) = @_;
+    open(my $tty, '+<', '/dev/tty') or die "--approve asks you to confirm: run it in a terminal on the Mac\n";
     my $all = !@projects;
     if ($all) {
         opendir(my $dh, $TOKENS) or die "no relay tokens in $TOKENS: open a dev container first\n";
@@ -448,44 +623,66 @@ sub approve_ee_migrate {
         die "bad project name: $project\n" unless $project =~ $NAME;
         my $root = slurp("$TOKENS/$project.root");
         unless ($root && -d $root) { print "$project: no relay token (open its dev container first)\n"; next; }
-        my $script = "$root/.admin-scripts/ee-migrate.sh";
-        unless (-f $script && !-l $script) {
-            print "$project: no .admin-scripts/ee-migrate.sh\n" unless $all;
+        $root = abs_path($root);
+        my $file = "$root/.admin-scripts/$script.sh";
+        unless (-f $file && !-l $file) {
+            print "$project: no .admin-scripts/$script.sh\n" unless $all;
             next;
         }
-        my $now = slurp_raw($script);
-        my $approved = approved_copy($project);
-        my $have = slurp_raw($approved);
-        if (defined $have && $have eq $now) { print "$project: already approved\n"; next; }
-
-        print "\n==== $project: $script\n";
-        if (defined $have) {
-            print "Changes since the approved copy:\n";
-            system('diff', '-u', $approved, $script);
-        } else {
-            print "First approval for $project.\n";
+        my $now = slurp_raw($file);
+        my ($sources, $error) = sourced_files($now);
+        if ($error) { print "$project: not approved: $script.sh $error\n"; next; }
+        my (@pins, $bad);
+        for my $path (@$sources) {
+            last if ($bad = source_problem($root, $path));
+            push @pins, sha256_hex(slurp_raw($path)) . "\t$path\n";
         }
-        if (-f $EE_TEMPLATE) {
-            my $tpl = slurp_raw($EE_TEMPLATE);
-            if (without_site_config($tpl) eq without_site_config($now)) {
-                print "Outside its site config block it is identical to the kit template ($EE_TEMPLATE).\n";
-            } else {
-                print "WARNING: outside its site config block it differs from the kit template ($EE_TEMPLATE).\n";
+        if ($bad) { print "$project: not approved: $bad\n"; next; }
+        my $approved = approved_copy($project, $script);
+        my $have = slurp_raw($approved);
+        my $had_pins = slurp_raw(approved_pins($project, $script)) // '';
+        if (defined $have && $have eq $now && $had_pins eq join('', @pins)) { print "$project: already approved\n"; next; }
+
+        print "\n==== $project: $file\n";
+        if (!defined $have) {
+            print "First approval for $project.\n";
+        } elsif ($have ne $now) {
+            print "Changes since the approved copy:\n";
+            system('diff', '-u', $approved, $file);
+        }
+        for my $path (@$sources) {
+            my $old = approved_source($project, $script, $path);
+            if (!-f $old) {
+                print "Sources $path (pinned by SHA-256 from now on).\n";
+            } elsif (slurp_raw($old) ne slurp_raw($path)) {
+                print "Sourced file $path changed since the last approval:\n";
+                system('diff', '-u', $old, $path);
             }
         }
-        my ($config) = $now =~ /^(# >>> site config.*?^# <<< site config[^\n]*\n)/ms;
-        print "Site config block:\n", ($config // "(none found)\n");
-        print $tty "Approve this ee-migrate.sh for $project? [y/N] ";
+        if ($script eq 'ee-migrate') {
+            if (-f $EE_TEMPLATE) {
+                my $tpl = slurp_raw($EE_TEMPLATE);
+                print without_site_config($tpl) eq without_site_config($now)
+                    ? "Outside its site config block it is identical to the kit template ($EE_TEMPLATE).\n"
+                    : "WARNING: outside its site config block it differs from the kit template ($EE_TEMPLATE).\n";
+            }
+            my ($config) = $now =~ /^(# >>> site config.*?^# <<< site config[^\n]*\n)/ms;
+            print "Site config block:\n", ($config // "(none found)\n");
+        } else {
+            for my $name (qw(PRODUCTION_DOMAIN STAGING_DOMAIN)) {
+                my $domain = site_domain($now, $name);
+                print "$name: ", ($domain || '(none)'), "\n";
+            }
+        }
+        print $tty "Approve this $script.sh for $project? [y/N] ";
         my $answer = <$tty> // '';
         unless ($answer =~ /^y(es)?$/i) { print "$project: not approved\n"; next; }
         make_path("$APPROVED/$project", { mode => 0700 });
-        my $tmp = "$approved.new.$$";
-        open(my $out, '>:raw', $tmp) or die "cannot write $tmp: $!\n";
-        print $out $now;
-        close $out or die "cannot write $tmp: $!\n";
-        chmod 0600, $tmp;
-        rename $tmp, $approved or die "cannot save $approved: $!\n";
-        log_line("$project APPROVED ee-migrate.sh sha256 " . sha256_hex($now));
+        write_private(approved_source($project, $script, $_), slurp_raw($_)) for @$sources;
+        write_private(approved_pins($project, $script), join('', @pins));
+        write_private($approved, $now);
+        my $pinned = join('', map { my ($sha, $path) = split /\t/; chomp $path; ", sources $path sha256 $sha" } @pins);
+        log_line("$project APPROVED $script.sh sha256 " . sha256_hex($now) . $pinned);
         print "$project: approved\n";
     }
 }

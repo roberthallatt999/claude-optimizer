@@ -41,6 +41,7 @@ approve() { mkdir -p "$(dirname "$APPROVED")" && cp "$site/.admin-scripts/ee-mig
 start_relay() { # start_relay <allow|deny>
   [ -n "$relay_pid" ] && kill "$relay_pid" 2>/dev/null && wait "$relay_pid" 2>/dev/null
   EE_MIGRATE_FUNCTIONS=/should/be/removed CPS_DDEV_RELAY_PORT=$PORT CPS_DDEV_RELAY_ASSUME="$1" \
+    AI_DEVCONTAINER_RELAY_DDEV="$work/bin/ddev" BASH_ENV=/should/be/removed EE_UPGRADE_ASSUME_YES=1 \
     perl "$RELAY" --serve >>"$work/relay.out" 2>&1 &
   relay_pid=$!
   for _ in $(seq 1 50); do
@@ -66,7 +67,7 @@ req() {
 start_relay deny
 
 req ee-migrate staging status
-check 'not approved -> refused with the approve command' '[[ $RC -eq 2 && "$OUT" == *"isn'"'"'t approved yet"*"--approve-ee-migrate site"* ]]'
+check 'not approved -> refused with the approve command' '[[ $RC -eq 2 && "$OUT" == *"isn'"'"'t approved yet"*"--approve ee-migrate site"* ]]'
 
 approve
 req ee-migrate staging status
@@ -113,15 +114,182 @@ check 'apply, dialog allowed -> runs with --expect, no DDEV snapshot' \
 req ee-migrate staging rehearse
 check 'rehearse, dialog allowed -> runs' '[[ $RC -eq 0 && "$OUT" == *"ARGS:staging rehearse"* ]]'
 
-mkdir -p "$STATE/locks/site.ee-migrate"
-echo $$ > "$STATE/locks/site.ee-migrate/pid"
+mkdir -p "$STATE/locks/site.db-job"
+echo $$ > "$STATE/locks/site.db-job/pid"
 req ee-migrate staging status
 check 'another run in progress -> refused' '[[ $RC -eq 1 && "$OUT" == *"still running"* && "$OUT" != *ARGS:* ]]'
-echo 999999 > "$STATE/locks/site.ee-migrate/pid"
+echo 999999 > "$STATE/locks/site.db-job/pid"
 req ee-migrate staging status
-check 'stale lock is taken over' '[[ $RC -eq 0 && "$OUT" == *ARGS:* && ! -d "$STATE/locks/site.ee-migrate" ]]'
+check 'stale lock is taken over' '[[ $RC -eq 0 && "$OUT" == *ARGS:* && ! -d "$STATE/locks/site.db-job" ]]'
 
 check 'audit log records the runs' 'grep -q "site RUN     ddev ee-migrate prod apply --expect=a,b" "$STATE/relay.log"'
+
+# --- upgrade and sync (ai-devcontainer 2.4.0) ----------------------------------------------
+# Stub scripts that source a functions file outside the project, as the real ones do.
+mac="$work/mac-scripts"
+mkdir -p "$mac" "$work/bin"
+printf 'helper() { :; }\n' > "$mac/functions.sh"
+write_site_script() { # write_site_script <upgrade|sync> [STAGING_DOMAIN line]
+  cat > "$site/.admin-scripts/$1.sh" <<EOS
+#!/bin/bash
+PRODUCTION_DOMAIN="example.org"
+${2-STAGING_DOMAIN=\"stg.example.org\"}
+FUNCTIONS=$mac
+. \$FUNCTIONS/functions.sh
+echo "SCRIPT:$1 ARGS:\$*"
+echo "VIA:\${CPS_VIA_RELAY:-} BASHENV:\${BASH_ENV:-unset} YES:\${EE_UPGRADE_ASSUME_YES:-unset}"
+EOS
+}
+write_site_script upgrade
+write_site_script sync
+cat > "$work/bin/ddev" <<EOS
+#!/bin/bash
+echo "FAKE-DDEV:\$*" >> "$work/ddev.log"
+[ -f "$work/snapshot-fails" ] && exit 1
+exit 0
+EOS
+chmod +x "$work/bin/ddev"
+# approve_tty <answer> <relay args…>: --approve reads its answer from /dev/tty, so run it in a
+# pseudo-terminal that answers the [y/N] prompt. (macOS's `script` sends end-of-file first.)
+cat > "$work/pty-answer.py" <<'EOS'
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+out, sent = b"", False
+while True:
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+    if not sent and b"[y/N]" in out:
+        os.write(fd, sys.argv[1].encode() + b"\n")
+        sent = True
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode(errors="replace").replace("\r", ""))
+EOS
+approve_tty() {
+  local answer=$1; shift
+  python3 "$work/pty-answer.py" "$answer" perl "$RELAY" "$@" 2>&1
+}
+# shellcheck disable=SC2034 # used inside the check strings, which check() evals
+UP="$STATE/approved/site/upgrade.sh"
+
+start_relay deny
+req upgrade local
+check 'upgrade: not approved -> refused with the new approve command' \
+  '[[ $RC -eq 2 && "$OUT" == *"--approve upgrade site"* && "$OUT" != *SCRIPT:* ]]'
+OUT=$(approve_tty n --approve upgrade site)
+check '--approve: first approval, answered no -> nothing stored' '[[ "$OUT" == *"First approval"* && "$OUT" == *"not approved"* && ! -e "$UP" ]]'
+OUT=$(approve_tty y --approve upgrade site)
+check '--approve: answered yes -> copy stored, private' '[[ "$OUT" == *"site: approved"* ]] && cmp -s "$UP" "$site/.admin-scripts/upgrade.sh" && [[ "$(ls -l "$UP" | cut -c1-10)" == -rw------- ]]'
+check '--approve: the sourced file is pinned and named' \
+  '[[ "$OUT" == *"Sources $mac/functions.sh"* ]] && grep -q "	$mac/functions.sh$" "$STATE/approved/site/upgrade.pins"'
+check '--approve: logged with both hashes' 'grep -q "site APPROVED upgrade.sh sha256 [0-9a-f]*, sources $mac/functions.sh sha256" "$STATE/relay.log"'
+
+req upgrade local
+check 'upgrade local: runs the approved copy with local, no dialog' '[[ $RC -eq 0 && "$OUT" == *"SCRIPT:upgrade ARGS:local"* ]]'
+check 'upgrade: relay marker set, BASH_ENV and EE_UPGRADE_ASSUME_YES removed' '[[ "$OUT" == *"VIA:1 BASHENV:unset YES:unset"* ]]'
+req upgrade staging
+check 'upgrade staging, dialog denied -> exit 3, not run' '[[ $RC -eq 3 && "$OUT" != *SCRIPT:* ]]'
+req upgrade prod
+check 'upgrade prod, dialog denied -> exit 3, not run' '[[ $RC -eq 3 && "$OUT" != *SCRIPT:* ]]'
+for bad in '' dev production 'prod extra' 'prod --yes' '-y' 'local --yes'; do
+  # shellcheck disable=SC2086 # split on purpose: each case is a list of arguments
+  req upgrade $bad
+  check "upgrade refused: '$bad'" '[[ $RC -eq 2 && "$OUT" != *SCRIPT:* ]]'
+done
+req upgrade prod --yes
+check 'upgrade: --yes in the request gets its own message' '[[ "$OUT" == *"leave out --yes"* ]]'
+
+start_relay allow
+req upgrade staging
+check 'upgrade staging, allowed -> dev --yes' '[[ $RC -eq 0 && "$OUT" == *"ARGS:dev --yes"* ]]'
+req upgrade prod
+check 'upgrade prod, allowed -> prod --yes, no DDEV snapshot' '[[ $RC -eq 0 && "$OUT" == *"ARGS:prod --yes"* && ! -e "$work/ddev.log" ]]'
+check 'upgrade: runs and exits are logged' 'grep -q "site RUN     ddev upgrade prod" "$STATE/relay.log" && grep -q "site EXIT 0  ddev upgrade prod" "$STATE/relay.log"'
+
+echo 'echo PLANTED' >> "$site/.admin-scripts/upgrade.sh"
+req upgrade local
+check 'upgrade: script edited -> refused, edited code not run' '[[ $RC -eq 2 && "$OUT" == *"changed since it was approved"* && "$OUT" != *PLANTED* ]]'
+OUT=$(approve_tty y --approve upgrade site)
+check '--approve: re-approval shows the diff' '[[ "$OUT" == *"Changes since the approved copy"* && "$OUT" == *"+echo PLANTED"* ]]'
+
+echo 'helper2() { :; }' >> "$mac/functions.sh"
+req upgrade local
+check 'upgrade: sourced file changed -> refused' '[[ $RC -eq 2 && "$OUT" == *"functions.sh changed since upgrade.sh was approved"* && "$OUT" != *SCRIPT:* ]]'
+OUT=$(approve_tty y --approve upgrade site)
+check '--approve: shows how the sourced file changed' '[[ "$OUT" == *"Sourced file $mac/functions.sh changed"* && "$OUT" == *"+helper2"* ]]'
+req upgrade local
+check 'upgrade: runs again after re-approval' '[[ $RC -eq 0 && "$OUT" == *SCRIPT:upgrade* ]]'
+
+mv "$mac/functions.sh" "$mac/real.sh" && ln -s "$mac/real.sh" "$mac/functions.sh"
+req upgrade local
+check 'upgrade: sourced file is a symlink -> refused' '[[ $RC -eq 2 && "$OUT" == *"is a symlink"* ]]'
+rm "$mac/functions.sh" && mv "$mac/real.sh" "$mac/functions.sh"
+printf 'mac\t%s\tx\tx\n' "$mac" > "$site/.devcontainer/mounts.conf"
+req upgrade local
+check 'upgrade: sourced file in a mounted folder -> refused' '[[ $RC -eq 2 && "$OUT" == *"mounted into a container"* ]]'
+rm "$site/.devcontainer/mounts.conf"
+
+write_site_script upgrade ''
+OUT=$(approve_tty y --approve upgrade site)
+req upgrade staging
+check 'upgrade staging: no STAGING_DOMAIN -> refused before the dialog' '[[ $RC -eq 2 && "$OUT" == *"has no staging site"* ]]'
+write_site_script upgrade
+OUT=$(approve_tty y --approve upgrade site)
+
+mkdir -p "$site/lib" && cp "$mac/functions.sh" "$site/lib/"
+sed "s|^FUNCTIONS=.*|FUNCTIONS=$site/lib|" "$site/.admin-scripts/upgrade.sh" > "$work/in-project.sh"
+cp "$work/in-project.sh" "$site/.admin-scripts/upgrade.sh"
+OUT=$(approve_tty y --approve upgrade site)
+check '--approve: a sourced file inside the project is refused' '[[ "$OUT" == *"inside the project"* && "$OUT" == *"not approved"* ]]'
+printf '#!/bin/bash\n. "$HOME/functions.sh"\n' > "$site/.admin-scripts/upgrade.sh"
+OUT=$(approve_tty y --approve upgrade site)
+check "--approve: a source line it can't resolve is refused" '[[ "$OUT" == *"can'"'"'t tell which file"* && "$OUT" == *"not approved"* ]]'
+write_site_script upgrade
+OUT=$(approve_tty y --approve upgrade site)
+
+OUT=$(approve_tty y --approve sync site)
+req sync staging
+check "sync staging: refused, it pushes to staging" '[[ $RC -eq 2 && "$OUT" == *"pushes your local database"* && "$OUT" != *SCRIPT:* ]]'
+for bad in '' prod-x 'prod --yes' 'prod extra'; do
+  # shellcheck disable=SC2086
+  req sync $bad
+  check "sync refused: '$bad'" '[[ $RC -eq 2 && "$OUT" != *SCRIPT:* ]]'
+done
+start_relay deny
+req sync prod
+check 'sync prod, dialog denied -> exit 3, no snapshot, not run' '[[ $RC -eq 3 && "$OUT" != *SCRIPT:* && ! -e "$work/ddev.log" ]]'
+start_relay allow
+req sync prod
+check 'sync prod, allowed -> snapshot first, then sync.sh with no argument' \
+  '[[ $RC -eq 0 && "$OUT" == *"SCRIPT:sync ARGS:"$'"'"'\n'"'"'* ]] && grep -q "FAKE-DDEV:snapshot --name relay-before-sync-" "$work/ddev.log"'
+touch "$work/snapshot-fails"
+req sync prod
+check 'sync prod: failed snapshot -> nothing run, lock released' \
+  '[[ $RC -eq 1 && "$OUT" == *"snapshot failed"* && "$OUT" != *SCRIPT:* && ! -d "$STATE/locks/site.db-job" ]]'
+rm "$work/snapshot-fails"
+mkdir -p "$site/public" && ln -s "$work" "$site/public/uploads"
+req sync prod
+check 'sync: public/uploads is a symlink -> refused' '[[ $RC -eq 2 && "$OUT" == *"public/uploads is a symlink"* ]]'
+rm "$site/public/uploads"
+
+mkdir -p "$STATE/locks/site.db-job" && echo $$ > "$STATE/locks/site.db-job/pid"
+req upgrade local
+check 'one database job per project: upgrade waits for a running job' '[[ $RC -eq 1 && "$OUT" == *"another database job"* && "$OUT" != *SCRIPT:* ]]'
+req ee-migrate staging status
+check 'one database job per project: ee-migrate shares the lock' '[[ $RC -eq 1 && "$OUT" == *"another database job"* ]]'
+rm -rf "$STATE/locks/site.db-job"
+
+echo '# edited' >> "$site/.admin-scripts/ee-migrate.sh"
+OUT=$(approve_tty y --approve-ee-migrate site)
+check '--approve-ee-migrate still works' '[[ "$OUT" == *"site: approved"* ]] && cmp -s "$APPROVED" "$site/.admin-scripts/ee-migrate.sh"'
+OUT=$(approve_tty y --approve nonsense site)
+check '--approve with an unknown script is a usage error' '[[ "$OUT" == *"usage:"* ]]'
 
 # --- sandbox-domains (ai-devcontainer 2.x) -------------------------------------------------
 DC="$site/.devcontainer/domains.conf"

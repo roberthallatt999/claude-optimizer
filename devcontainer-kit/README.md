@@ -26,6 +26,18 @@ they switch on (`integrations/*.conf`, or private ones in
 `~/.config/ai-config/devcontainer/integrations/`). Nothing in the kit names an organization. Setup,
 settings and the integration format: [docs/guides/sandbox.md](../docs/guides/sandbox.md).
 
+## 2.4.0
+
+- `ddev upgrade local|staging|prod` and `ddev sync prod` run the site's `.admin-scripts/upgrade.sh` and
+  `sync.sh` on the Mac through the relay (v5), so EE upgrades and production data refreshes no longer mean
+  leaving VS Code. Same approval model as ee-migrate: `--approve <ee-migrate|upgrade|sync> [project…]`
+  (`--approve-ee-migrate` still works), and a file a script sources is pinned by SHA-256. The
+  `ee-upgrade` skill ships with the kit's EE stack, deployed where `upgrade.sh` exists. Details below.
+- One database job per project at a time: ee-migrate, upgrade and sync share the
+  `<project>.db-job` lock (was `<project>.ee-migrate`).
+- The generator warns when a project's own `.ddev/commands/web/upgrade`, `sync` or `ee-migrate` would
+  take over the relay job of that name.
+
 ## 2.3.0
 
 - Coilpack projects with EE templates (`ee/system/user/templates`) get the ExpressionEngine extension,
@@ -159,10 +171,34 @@ start), `config`, `add-on`, `delete`, `poweroff`, `push`, `pull`. Every request 
 itself, so Claude runs `.admin-scripts/ee-migrate.sh staging rehearse` as on the Mac. The container can edit
 that script, so the relay never runs the repo's file. It runs `~/.cache/ai-devcontainer/relay/approved/<project>/ee-migrate.sh`,
 and only while the repo's file is byte-identical to it. Approve in a Mac terminal (it reads the answer from
-`/dev/tty`, so nothing can pipe a yes): `perl ~/.cache/ai-devcontainer/relay/ddev-relay.pl --approve-ee-migrate [project…]`
+`/dev/tty`, so nothing can pipe a yes): `perl ~/.cache/ai-devcontainer/relay/ddev-relay.pl --approve ee-migrate [project…]`
 shows the diff against the last approved copy, whether the logic matches the kit template, and the site
 config block. Relay runs keep their stamps in `~/.cache/ai-devcontainer/relay/ee-migrate-stamps/<project>/`,
 out of the container's reach, because a forged rehearsal stamp would unlock `prod apply`. Stamps from Mac
 terminal runs don't count for relay runs, or the other way round. The relay also refuses while any symlink sits in
 `.admin-scripts/` or `.admin-scripts/.ee-migrate/`, since the dump it downloads is written there. Tests:
 `test-ddev-relay.sh`, `test-ddev-shim.sh`.
+
+**EE upgrades and production data (2.4.0).** The shim forwards `ddev upgrade` and `ddev sync` to the relay,
+which runs the approved copy of `.admin-scripts/upgrade.sh` or `sync.sh` from the project root:
+
+| Request | Runs on the Mac | Dialog | DDEV snapshot first |
+|---|---|---|---|
+| `ddev upgrade local` | `upgrade.sh local` | No | No (the script backs up) |
+| `ddev upgrade staging` | `upgrade.sh dev --yes` | Yes | No (the backup is on the server) |
+| `ddev upgrade prod` | `upgrade.sh prod --yes` | Yes, naming PRODUCTION | No |
+| `ddev sync prod` | `sync.sh` | Yes | Yes |
+
+Exact arguments only. `--yes` comes from the relay after the Allow click, because the relay closes stdin and
+the scripts fail closed without a terminal; a request carrying `--yes` or `-y` is refused. `ddev upgrade
+staging` is refused before the dialog when the script sets no `STAGING_DOMAIN`. `ddev sync staging` is
+refused: `sync.sh dev` pushes local data to staging, which stays a Mac-terminal job. Approve with
+`--approve upgrade` / `--approve sync`. Approval also pins every file the script sources
+(`FUNCTIONS=…` then `. $FUNCTIONS/x.sh`) by SHA-256 and keeps a copy for the next diff. A run is refused
+when one changed, is a symlink, or sits inside the project or a folder in `mounts.conf`, because the
+container could edit it there. A source line the relay can't resolve to a fixed path blocks the approval.
+The scripts get `AI_DEVCONTAINER_VIA_RELAY=1` and `CPS_VIA_RELAY=1`; `BASH_ENV`, `ENV` and
+`EE_UPGRADE_ASSUME_YES` are removed. Symlinks are refused in `.admin-scripts/`, `public/`,
+`public/uploads` and `public/images`, which sync writes into. The guard lets only the plain forms through,
+so Claude can start these. The guardrails in `CLAUDE.md` count an Allow click as the developer's
+approval.

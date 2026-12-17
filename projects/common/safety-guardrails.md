@@ -22,6 +22,10 @@ These take precedence over speed, momentum, and inferred intent. When unsure, st
    developer's to run, so give them the exact command. Name the path and database
    explicitly, and prove the database (`SELECT DATABASE()`) before any write: an SSH
    alias is not a boundary, because staging and production often share a host.
+   In a dev container with the DDEV relay, a run through it (`ddev upgrade staging|prod`,
+   `ddev sync prod`, `ddev ee-migrate … rehearse|apply`) counts as the developer's own
+   once they click Allow in its dialog on the Mac: you may start one, never add `--yes`,
+   and never retry or work around a Deny. Pushes still need their own yes (#2).
 
 5. **Hand risky steps to the developer; don't work around them.** When a step needs a
    secret, production access, or anything blocked, give the exact command in a code block

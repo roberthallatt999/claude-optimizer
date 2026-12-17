@@ -58,7 +58,7 @@ import sandbox_policy  # noqa: E402
 import vscode_policy  # noqa: E402
 import review  # noqa: E402
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 TOOL = "ai-devcontainer"
 # Mac-side state shared by every container on this Mac: the DDEV relay, the egress CA, each
 # project's token file. Kit 1.x used ~/.cache/cps-devcontainer; ensure-relay.sh links one to
@@ -69,9 +69,20 @@ EE_MIGRATE_RELAY_NOTE = (
     "(as `ddev ee-migrate …`), which runs it on the Mac with your SSH, so no server credential is in here. "
     "`rehearse` and `apply` open the Allow/Deny dialog; `status` doesn't. The relay runs only the copy you "
     "approved: after a change to the script, approve it in a Mac terminal with "
-    "`perl ~/.cache/ai-devcontainer/relay/ddev-relay.pl --approve-ee-migrate` (shows the diff). Those runs keep "
+    "`perl ~/.cache/ai-devcontainer/relay/ddev-relay.pl --approve ee-migrate` (shows the diff). Those runs keep "
     "their stamps in the relay's state folder, so a rehearsal done here and one done in a Mac terminal don't "
     "count for each other. `local test` runs here directly.")
+SITE_SCRIPTS_RELAY_NOTE = (
+    "`ddev upgrade local|staging|prod` runs `.admin-scripts/upgrade.sh` on the Mac through the relay, with real "
+    "DDEV and your SSH (EE's updater can't work behind this container's proxy). `ddev sync prod` runs "
+    "`sync.sh`, copying production into local DDEV. `upgrade staging`, `upgrade prod` and `sync prod` open the "
+    "Allow/Deny dialog, and Allow is your approval for that run; the relay then adds `--yes`, and refuses a "
+    "request that carries it. `sync prod` takes a DDEV snapshot first. `sync.sh dev` pushes local data to "
+    "staging, so it isn't relayed. As with ee-migrate, the relay runs only copies you approved, and pins the "
+    "file each script sources: after a change, run `perl ~/.cache/ai-devcontainer/relay/ddev-relay.pl --approve "
+    "upgrade` (or `sync`) in a Mac terminal. One database job per project runs at a time.")
+# Relay commands a project's own .ddev/commands/web/<name> would take over in the shim.
+RELAY_JOBS = ("ee-migrate", "upgrade", "sync")
 KIT = Path(__file__).resolve().parent
 KIT_SCRIPTS = ("ddev-shim.sh", "ensure-ddev.sh", "ensure-relay.sh", "init-firewall.sh", "ddev-relay.pl",
                "ddev-relay-client.sh", "sandbox-domains.sh", "egress-proxy.sh", "egress-credentials.sh",
@@ -487,6 +498,11 @@ def assess(p: Project) -> None:
     if p.custom_web_cmds:
         p.info.append("Custom DDEV web commands run through the shim: " +
                       ", ".join(f"ddev {c}" for c in p.custom_web_cmds))
+    shadowed = [c for c in p.custom_web_cmds if c in RELAY_JOBS]
+    if shadowed:
+        p.notes.append("These DDEV custom commands take over relay jobs of the same name, because the shim runs "
+                       "a project command first: " + ", ".join(f".ddev/commands/web/{c}" for c in shadowed) +
+                       ". Rename them to reach the relay's `ddev " + "`/`ddev ".join(shadowed) + "`.")
     if [c for c in p.custom_host_cmds if c != "README.txt"]:
         p.notes.append("Host-side DDEV commands (run on the Mac only): " + ", ".join(p.custom_host_cmds))
 
@@ -1347,6 +1363,8 @@ def gen_readme(p: Project) -> str:
                   "web container can write `.ddev`, whose hooks run on the Mac.", ""]
         if (p.path / ".admin-scripts" / "ee-migrate.sh").is_file():
             lines += [EE_MIGRATE_RELAY_NOTE, ""]
+        if any((p.path / ".admin-scripts" / s).is_file() for s in ("upgrade.sh", "sync.sh")):
+            lines += [SITE_SCRIPTS_RELAY_NOTE, ""]
     creds = integrations_with(p, "credential")
     gh_item = pol.settings.get("github_keychain", "ai-devcontainer-github") if pol else "ai-devcontainer-github"
     org = pol.settings.get("github_org") if pol else None

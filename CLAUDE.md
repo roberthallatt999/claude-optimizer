@@ -240,6 +240,26 @@ readable text such as `(brand green: not set)` rather than a fake value.
 
 ## Recent Changes
 
+- **EE upgrades and production data through the DDEV relay (kit 2.4.0, relay v5)** — inside the dev
+  container `ddev upgrade local|staging|prod` and `ddev sync prod` run the site's gitignored
+  `.admin-scripts/upgrade.sh` / `sync.sh` on the Mac, with real DDEV and the developer's SSH; EE's
+  updater can't parse responses through the container's HTTPS proxy, so the local upgrade has to run
+  there too. Decided by the developer: an Allow click in the relay's dialog counts as their approval
+  for a staging or production run, so Claude may start one (guardrail #4 says so); `upgrade local`
+  doesn't ask; `sync prod` asks and takes a DDEV snapshot. Found while building: `sync.sh dev`
+  *pushes* local data to staging (drops every staging table, rsyncs uploads with `--delete`), so it
+  isn't relayed. The relay adds `--yes` after the Allow and refuses requests carrying it, refuses
+  staging when the script sets no `STAGING_DOMAIN`, and runs only approved copies:
+  `--approve <ee-migrate|upgrade|sync>` (`--approve-ee-migrate` kept) also pins each sourced file
+  (`FUNCTIONS=…; . $FUNCTIONS/x.sh`) by SHA-256, refusing one that changed, is a symlink, or lies in
+  the project or a `mounts.conf` folder. ee-migrate, upgrade and sync share one `<project>.db-job`
+  lock (not `.db`, which the guard reads as a database file). The guard denies any form but the
+  plain one alone, checking only the first line with quoted text dropped unless it goes to
+  `bash -c`/`eval`, so commit messages and greps can mention the commands. The `ee-upgrade` skill
+  moved from the cps repo into `projects/expressionengine/skills/`, neutral, deployed with ee-migrate
+  by `deploy_ee_site_skills` where `upgrade.sh` exists, including on `--refresh` (which never added
+  stack skills before). Tests: `test-ddev-relay.sh` (85; `--approve` driven through a Python pty,
+  since macOS `script` sends EOF first), `test-safety-guard.sh` (356), `test-lifecycle.sh` (90).
 - **Token budget check; long command output kept out of the conversation** — Claude Code caches
   the fixed part of each request (system prompt, `CLAUDE.md`, tool and skill listings), so after
   the first request it costs about a tenth of the input price; what grows cost is output re-sent

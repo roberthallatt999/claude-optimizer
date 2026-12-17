@@ -5478,6 +5478,42 @@ design_skill_rows() {
          gate = $2; sub(/^design:?/, "", gate); print $1 "\t" gate }' "$SCRIPT_DIR/vendor/skills.conf"
 }
 
+# ee-migrate drives the cps_tools add-on and the .admin-scripts/ee-migrate.sh runner, so it is
+# deployed only where they are installed (ee-migrate-install.sh adds them). The committed add-on
+# is what a fresh clone of such a site has; the runner is gitignored.
+ee_migrate_tooling_present() {
+  [[ -f "$PROJECT_DIR/.admin-scripts/ee-migrate.sh" ]] && return 0
+  find "$PROJECT_DIR" -maxdepth 5 -path '*/system/user/addons/cps_tools/addon.setup.php' \
+    -not -path '*/node_modules/*' -not -path '*/vendor/*' 2>/dev/null | grep -q .
+}
+
+# deploy_ee_site_skills [refresh] — EE skills that drive a site's own gitignored scripts:
+# ee-migrate (the cps_tools runner) and ee-upgrade (.admin-scripts/upgrade.sh). Each deploys only
+# where its tooling is, from projects/expressionengine (Coilpack and ee-nextjs share it), so an EE
+# site without the scripts gets no skill for tooling it doesn't run. On refresh a missing one is
+# added unless it was removed on purpose (manifest record, or [exclude]); present ones update
+# through install_file, which keeps edits.
+deploy_ee_site_skills() {
+  local mode="${1:-}" name src rel
+  case "$STACK" in expressionengine|coilpack|ee-nextjs) ;; *) return 0 ;; esac
+  for name in ee-migrate ee-upgrade; do
+    src="$SCRIPT_DIR/projects/expressionengine/skills/$name"
+    [[ -f "$src/SKILL.md" ]] || continue
+    case "$name" in
+      ee-migrate) ee_migrate_tooling_present || continue ;;
+      ee-upgrade) [[ -f "$PROJECT_DIR/.admin-scripts/upgrade.sh" ]] || continue ;;
+    esac
+    rel=".claude/skills/$name/SKILL.md"
+    if [[ "$mode" == refresh && ! -e "$PROJECT_DIR/$rel" ]]; then
+      [[ -n "$(manifest_get "$rel")" ]] && continue
+      policy_excluded "$rel" && continue
+    fi
+    do_mkdir "$PROJECT_DIR/.claude/skills"
+    do_copy "$src" "$PROJECT_DIR/.claude/skills/"
+  done
+  return 0
+}
+
 # deploy_design_skills [refresh] — on refresh, a skill is added only when it was never deployed
 # (no manifest record): one removed on purpose stays removed. Present ones are updated.
 deploy_design_skills() {
@@ -5973,6 +6009,8 @@ if [[ "$REFRESH" == true ]]; then
 
   # Front-end design skills (JS stacks by default; GSAP only where detected)
   deploy_design_skills refresh
+  # EE skills for the site's own scripts (ee-migrate, ee-upgrade), where those exist
+  deploy_ee_site_skills refresh
 
   # Deploy Superpowers if requested (even in refresh mode)
   if [[ "$WITH_SUPERPOWERS" == true ]]; then
@@ -6071,15 +6109,6 @@ while IFS= read -r agent_file; do
   do_copy "$agent_file" "$PROJECT_DIR/.claude/agents/"
 done < <(common_agent_sources)
 
-# ee-migrate drives the cps_tools add-on and the .admin-scripts/ee-migrate.sh runner, so it is
-# deployed only where they are installed (ee-migrate-install.sh adds them). The committed add-on
-# is what a fresh clone of such a site has; the runner is gitignored.
-ee_migrate_tooling_present() {
-  [[ -f "$PROJECT_DIR/.admin-scripts/ee-migrate.sh" ]] && return 0
-  find "$PROJECT_DIR" -maxdepth 5 -path '*/system/user/addons/cps_tools/addon.setup.php' \
-    -not -path '*/node_modules/*' -not -path '*/vendor/*' 2>/dev/null | grep -q .
-}
-
 # 2a'. EE-based stacks without their own skills/ dir share the expressionengine migration tooling
 # (single source: projects/expressionengine/), so one copy of the skill and agent serves all three.
 if [[ "$STACK" == "coilpack" || "$STACK" == "ee-nextjs" ]]; then
@@ -6087,10 +6116,7 @@ if [[ "$STACK" == "coilpack" || "$STACK" == "ee-nextjs" ]]; then
   if [[ -d "$ee_src/skills/ee-migrate" || -f "$ee_src/agents/ee-migration-author.md" ]]; then
     echo ""
     echo -e "${CYAN}Copying EE migration tooling (shared with the expressionengine stack)...${NC}"
-    if [[ -d "$ee_src/skills/ee-migrate" ]] && ee_migrate_tooling_present; then
-      do_mkdir "$PROJECT_DIR/.claude/skills"
-      do_copy "$ee_src/skills/ee-migrate" "$PROJECT_DIR/.claude/skills/"
-    fi
+    deploy_ee_site_skills
     if [[ -f "$ee_src/agents/ee-migration-author.md" ]]; then
       do_mkdir "$PROJECT_DIR/.claude/agents"
       do_copy "$ee_src/agents/ee-migration-author.md" "$PROJECT_DIR/.claude/agents/"
@@ -6150,12 +6176,8 @@ if [[ -d "$STACK_DIR/skills" ]]; then
       do_copy "$STACK_DIR/skills/$skill" "$PROJECT_DIR/.claude/skills/"
     fi
   done
-  # ee-migrate drives the cps_tools add-on and the .admin-scripts/ee-migrate.sh runner: only
-  # useful (and only accurate) on a site that has them. Another EE site, e.g. side work,
-  # doesn't get a skill for tooling it doesn't run; ee-migrate-install.sh adds both.
-  if [[ -d "$STACK_DIR/skills/ee-migrate" ]] && ee_migrate_tooling_present; then
-    do_copy "$STACK_DIR/skills/ee-migrate" "$PROJECT_DIR/.claude/skills/"
-  fi
+  # ee-migrate and ee-upgrade drive the site's own scripts: only where those exist.
+  deploy_ee_site_skills
 
   # Conditional: Tailwind
   if [[ -d "$STACK_DIR/skills/tailwind-utility-finder" ]]; then
