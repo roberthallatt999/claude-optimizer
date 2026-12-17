@@ -273,6 +273,25 @@ for st in coilpack ee-nextjs; do
     jq -e '.permissions.allow | index("Bash(.admin-scripts/ee-migrate.sh:*)")' "$cp_dir/.claude/settings.local.json"
 done
 
+# ee-upgrade follows the site's own .admin-scripts/upgrade.sh: deployed where it exists, added by
+# --refresh to a project deployed before it existed, and left out once removed on purpose.
+eu=$(make_ee)
+run "$eu" --force --no-superpowers >/dev/null
+assert_false "no upgrade.sh: no ee-upgrade skill" test -f "$eu/.claude/skills/ee-upgrade/SKILL.md"
+mkdir -p "$eu/.admin-scripts" && printf '#!/bin/bash\n' > "$eu/.admin-scripts/upgrade.sh"
+run "$eu" --refresh --no-superpowers >/dev/null
+assert_true "--refresh adds ee-upgrade once upgrade.sh exists" test -f "$eu/.claude/skills/ee-upgrade/SKILL.md"
+assert_true "--refresh records it in the manifest" grep -q "^.claude/skills/ee-upgrade/SKILL.md	" "$eu/.claude/ai-config/manifest.tsv"
+rm -rf "$eu/.claude/skills/ee-upgrade"
+run "$eu" --refresh --no-superpowers >/dev/null
+assert_false "--refresh doesn't bring back an ee-upgrade removed on purpose" test -f "$eu/.claude/skills/ee-upgrade/SKILL.md"
+assert_true "the EE stack allows the plain relay jobs" \
+  jq -e '.permissions.allow | (index("Bash(ddev upgrade prod)") and index("Bash(ddev sync prod)"))' "$eu/.claude/settings.local.json"
+cp_dir=$(make_ee)
+mkdir -p "$cp_dir/.admin-scripts" && printf '#!/bin/bash\n' > "$cp_dir/.admin-scripts/upgrade.sh"
+run "$cp_dir" --force --no-superpowers --stack=coilpack >/dev/null
+assert_true "coilpack deploy with upgrade.sh gets the ee-upgrade skill" test -f "$cp_dir/.claude/skills/ee-upgrade/SKILL.md"
+
 assert_eq "no stack template enables the undefined context7 server" "" \
   "$(grep -l '"context7"' "$SCRIPT_DIR"/projects/*/settings.local.json 2>/dev/null)"
 

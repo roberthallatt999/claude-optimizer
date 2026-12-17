@@ -2046,6 +2046,27 @@ else
   fi
 fi
 
+# DDEV relay jobs (ai-devcontainer 2.4.0): `ddev upgrade local|staging|prod` and `ddev sync prod`
+# go through the relay on the Mac, whose Allow dialog is the developer's approval for staging and
+# production. Only that plain form, alone, passes: --yes comes from the relay after the dialog,
+# and a chained, piped or wrapped form would run more than the one command the dialog names.
+# Mentions pass: only the first line is checked, so a heredoc body (a commit message, a README)
+# can name these commands, and quoted text is dropped first (grep "ddev upgrade prod" README.md)
+# unless the line hands it to a shell (bash -c, sh -c, eval). The relay refuses any other argument
+# whatever form reaches it.
+_relay_first="$(lower "${cmd%%$'\n'*}")"
+_relay_shell_re='(^|[;&|({[:space:]])((ba|z|da|k)?sh[[:space:]]+-[a-z]*c|eval)([[:space:]]|$)'
+_relay_job_re="${S}ddev[[:space:]]+(upgrade|sync)([[:space:]\"']|\$)"
+if ! [[ "$_relay_first" =~ $_relay_shell_re ]]; then
+  _relay_first="$(printf '%s' "$_relay_first" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")"
+fi
+if [[ "$_relay_first" =~ $_relay_job_re ]]; then
+  _relay_job="$(printf '%s' "$cmd" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  if ! [[ "$_relay_job" =~ ^ddev[[:space:]]+(upgrade[[:space:]]+(local|staging|prod)|sync[[:space:]]+prod)$ ]]; then
+    decide deny "Only the plain forms run through the DDEV relay: ddev upgrade local|staging|prod, ddev sync prod. Run it alone, without --yes (the relay adds it after you click Allow on the Mac). ddev sync staging isn't relayed: sync.sh dev pushes local data to staging."
+  fi
+fi
+
 for rule in "${ask_rules[@]}"; do
   re="${rule%%	*}"
   reason="${rule#*	}"
