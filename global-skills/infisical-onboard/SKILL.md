@@ -22,6 +22,8 @@ every step, so the work can stop and resume.
 - Every production step (import prod, github, chmod) is a command handed over, never run.
 - The safety hook blocks command text: no `.env` in a command, `git commit -F <file>` for
   messages that need it, no `for` loops in ssh commands, `git rev-parse` instead of a `.git` path.
+  It also blocks the server file's full path (even for `stat`), the old YAML file's name and
+  `manage.secrets` patterns: match README lines by their text, and let `push-env.sh` report modes.
 - Pushing `main` deploys. Ship only with Robert's yes, through `cps-ship.sh`.
 
 ## Steps
@@ -32,11 +34,27 @@ every step, so the work can stop and resume.
 | 1 | Claude | `bash <kit>/push-env-install.sh <repo>`; settle every `TODO` with Robert (edit the gitignored copy). |
 | 2 | Robert | Create or confirm the Infisical project (`website-<repo>` / `app-<repo>`), then `infisical init` in the repo. Claude commits `.infisical.yaml` (project ID only). |
 | 3 | Robert | `.admin-scripts/push-env.sh import local`, `import staging` (if set), `import prod`. Each prints "Imported and verified". A "value differs" name is fixed in the UI. |
-| 4 | Robert | Type the GitHub secret names into `prod` → `/github-actions` from the old `secrets.yaml`. `.admin-scripts/push-env.sh` must show every target "Up to date" and "All N names are in both". |
-| 5 | Robert | `.admin-scripts/push-env.sh github` |
+| 4 | Robert | Type the GitHub secret names into `prod` → `/github-actions` from the old `secrets.yaml`, except `SSH_PRIVATE_KEY`: set it from its key file (see "The SSH deploy key" below). `.admin-scripts/push-env.sh` must show every target "Up to date" and "All N names are in both". |
+| 5 | Robert | `.admin-scripts/push-env.sh github`. Claude confirms with `gh secret list --json name,updatedAt`: every date must be today, or the push didn't happen. |
 | 6 | Claude | Branch from the site's integration branch: README "Secrets" section, `.okf/integrations/infisical.md` from `okf-integration.md`, `.okf/index.md` link, `.okf/log.md` line, `git rm` the old uploader (`.github/deploy-scripts/manage-secrets.sh`), workflow missing-secret message → "Add them to Infisical (<project>, prod, folder /github-actions), then run .admin-scripts/push-env.sh github on the Mac". Run `okf-check.sh`. Ship with Robert's yes; the deploy tests the GitHub secrets (`gh run watch`). |
 | 7 | Robert | For each server file the check reports with a wrong mode: `ssh <host> 'chmod 600 <file>'`, then load the site at once; rollback `chmod 644`. |
 | 8 | Robert | Delete the old `secrets.yaml` once the deploy succeeded. |
+
+## The SSH deploy key
+
+Never paste `SSH_PRIVATE_KEY` into the Infisical web form: it joins the key's lines, and the deploy
+then fails at "Upload deployment archive" with `ssh.ParsePrivateKey: ssh: no key found` (cpsp,
+2026-12-18: three failed deploys before this). Hand Robert these, run in the repo:
+
+1. Find the key: match `ssh <host> 'ssh-keygen -lf ~/.ssh/authorized_keys'` against
+   `for f in ~/.ssh/*.pub; do ssh-keygen -lf "$f"; done`.
+2. Set it from the file:
+   `infisical secrets set SSH_PRIVATE_KEY=@$HOME/.ssh/<deploy-key> --env=prod --path=/github-actions`
+3. Check it reads as a key (several lines and the same fingerprint, nothing secret printed):
+   `k=$(mktemp) && infisical secrets get SSH_PRIVATE_KEY --env=prod --path=/github-actions --plain --silent > "$k" && wc -l < "$k" && ssh-keygen -l -f "$k"; rm -f "$k"`
+
+`attempted methods [none]` in the deploy log means no key was parsed (format); `[none publickey]`
+means a readable key the server rejected (wrong key). A failed upload changes nothing on the server.
 
 ## Preflight (step 0)
 
