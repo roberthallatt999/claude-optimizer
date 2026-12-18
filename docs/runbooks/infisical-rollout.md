@@ -6,8 +6,8 @@ Which org sites get their secrets from Infisical through `.admin-scripts/push-en
 
 | Repo | Stack | Staging | push-env | Last step done | Notes |
 |---|---|---|---|---|---|
-| org | EE | yes | pre-1.0 | 8 | moved 2026-12-17; update with the installer |
-| site-a | EE | no | pre-1.0 | 7 | moved 2026-12-18; `secrets.yaml` not yet deleted |
+| org | EE | yes | 1.0.0 | 8 | moved 2026-12-17; on the template 2026-12-18 |
+| site-a | EE | no | 1.0.0 | 7 | moved 2026-12-18; `secrets.yaml` not yet deleted |
 | site-b | EE | yes | – | – | |
 | site-c | EE | yes | – | – | |
 | diabetes | Coilpack | no | – | – | |
