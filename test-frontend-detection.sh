@@ -209,6 +209,18 @@ out=$(bash "$DETECT" "$d")
 assert_eq "vendored jQuery file with version" "js-lib|3.6.0|assets/js/jquery-3.6.0.min.js" "$(lib "$out" jquery)"
 assert_eq "vendored library not counted as first-party" "1|assets/js" "$(custom "$out" js)"
 
+# Test code isn't the site's front end: tests/, test/, __tests__/, e2e/ and *.test.* / *.spec.* files
+d=$(tmp_dir)
+mkdir -p "$d/resources/js/__tests__" "$d/tests/js" "$d/e2e"
+echo "import './bootstrap';" > "$d/resources/js/app.js"
+echo "test('a', () => {});" > "$d/tests/js/app.test.js"
+echo "export const h = 1;" > "$d/tests/js/helpers.js"
+echo "test('b', () => {});" > "$d/resources/js/__tests__/app.js"
+echo "test('c', () => {});" > "$d/resources/js/app.spec.ts"
+echo "test('d', () => {});" > "$d/e2e/home.js"
+out=$(bash "$DETECT" "$d")
+assert_eq "test files are not first-party code" "1|resources/js" "$(custom "$out" js)"
+
 # Installed version (node_modules beside the package.json) wins over the declared range
 d=$(tmp_dir)
 mkdir -p "$d/theme/node_modules/tailwindcss" "$d/theme/node_modules/alpinejs/node_modules/nested"
