@@ -44,17 +44,30 @@ every step, so the work can stop and resume.
 
 Never paste `SSH_PRIVATE_KEY` into the Infisical web form: it joins the key's lines, and the deploy
 then fails at "Upload deployment archive" with `ssh.ParsePrivateKey: ssh: no key found` (cpsp,
-2026-12-18: three failed deploys before this). Hand Robert these, run in the repo:
+2026-12-18: three failed deploys before this). Hand Robert these, run in the repo.
 
-1. Find the key: match `ssh <host> 'ssh-keygen -lf ~/.ssh/authorized_keys'` against
-   `for f in ~/.ssh/*.pub; do ssh-keygen -lf "$f"; done`.
-2. Set it from the file:
-   `infisical secrets set SSH_PRIVATE_KEY=@$HOME/.ssh/<deploy-key> --env=prod --path=/github-actions`
-3. Check it reads as a key (several lines and the same fingerprint, nothing secret printed):
-   `k=$(mktemp) && infisical secrets get SSH_PRIVATE_KEY --env=prod --path=/github-actions --plain --silent > "$k" && wc -l < "$k" && ssh-keygen -l -f "$k"; rm -f "$k"`
+**First choice: the key that deploys today.** Take it from the old YAML file the uploader read.
+Its path is `SECRETS_FILE` in `.github/deploy-scripts/manage-secrets.sh` (repo root on cpsp,
+`.github/deploy-scripts/` on cyntc); the uploader read the key at `.ssh.private_key` and the
+server values under `.deployment.production` (check the script: `git show` it if already removed).
+`mktemp` makes a mode-600 file, removed at the end:
 
-`attempted methods [none]` in the deploy log means no key was parsed (format); `[none publickey]`
-means a readable key the server rejected (wrong key). A failed upload changes nothing on the server.
+`k=$(mktemp) && yq -r '.ssh.private_key' <old-file> > "$k" && ssh-keygen -l -f "$k" && infisical secrets set SSH_PRIVATE_KEY=@"$k" --env=prod --path=/github-actions; rm -f "$k"`
+
+**Fallback, when the old file has no key:** match `ssh <host> 'ssh-keygen -lf ~/.ssh/authorized_keys'`
+against `for f in ~/.ssh/*.pub; do ssh-keygen -lf "$f"; done`, then
+`infisical secrets set SSH_PRIVATE_KEY=@$HOME/.ssh/<deploy-key> --env=prod --path=/github-actions`.
+Fingerprint matching picked the wrong key on cyntc (2026-12-18): a key in `authorized_keys` of the
+ssh alias's login isn't necessarily one `SERVER_USER` accepts.
+
+**Check** it reads as a key (several lines and a fingerprint, nothing secret printed):
+`k=$(mktemp) && infisical secrets get SSH_PRIVATE_KEY --env=prod --path=/github-actions --plain --silent > "$k" && wc -l < "$k" && ssh-keygen -l -f "$k"; rm -f "$k"`
+
+`attempted methods [none]` in the deploy log means no key was parsed (format: set it from a file).
+`[none publickey]` means a readable key the server rejected: the wrong key, or a mistyped
+`SERVER_USER`/`SERVER_HOST`. Compare those with the old file without printing them:
+`for n in SERVER_HOST SERVER_USER; do a=$(yq -r ".deployment.production.$n" <old-file> | tr -d '\n' | shasum); b=$(infisical secrets get $n --env=prod --path=/github-actions --plain --silent | tr -d '\n' | shasum); [ "$a" = "$b" ] && echo "$n SAME" || echo "$n DIFFERS"; done`.
+A failed upload changes nothing on the server. Keep the old file until a deploy passes (step 8).
 
 ## Preflight (step 0)
 
