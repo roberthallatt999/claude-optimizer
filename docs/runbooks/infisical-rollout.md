@@ -6,8 +6,8 @@ Which CPS sites get their secrets from Infisical through `.admin-scripts/push-en
 
 | Repo | Stack | Staging | push-env | Last step done | Notes |
 |---|---|---|---|---|---|
-| cps | EE | yes | pre-1.0 | 8 | moved 2026-12-17; update with the installer |
-| cfk | EE | no | pre-1.0 | 7 | moved 2026-12-18; `secrets.yaml` not yet deleted |
+| cps | EE | yes | 1.0.0 | 8 | moved 2026-12-17; on the template 2026-12-18 |
+| cfk | EE | no | 1.0.0 | 7 | moved 2026-12-18; `secrets.yaml` not yet deleted |
 | cpsp | EE | yes | – | – | |
 | cyntc | EE | yes | – | – | |
 | diabetes | Coilpack | no | – | – | |
