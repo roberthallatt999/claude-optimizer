@@ -285,6 +285,21 @@ req ee-migrate staging status
 check 'one database job per project: ee-migrate shares the lock' '[[ $RC -eq 1 && "$OUT" == *"another database job"* ]]'
 rm -rf "$STATE/locks/site.db-job"
 
+# The real ee-migrate.sh sources its library through a variable with a $HOME default.
+printf 'helper() { :; }\n' > "$HOME/sync-lib.sh"
+cat >> "$site/.admin-scripts/ee-migrate.sh" <<'EOS'
+load_lib() {
+  local lib
+  lib="${EE_MIGRATE_FUNCTIONS:-$HOME/sync-lib.sh}"
+  source "$lib"
+}
+EOS
+OUT=$(approve_tty y --approve ee-migrate site)
+check "--approve: ee-migrate's lib=\${EE_MIGRATE_FUNCTIONS:-\$HOME/…}; source \"\$lib\" resolves and is pinned" \
+  '[[ "$OUT" == *"Sources $HOME/sync-lib.sh"* && "$OUT" == *"site: approved"* ]]'
+req ee-migrate staging status
+check 'ee-migrate with a pinned library still runs' '[[ $RC -eq 0 && "$OUT" == *"ARGS:staging status"* ]]'
+
 echo '# edited' >> "$site/.admin-scripts/ee-migrate.sh"
 OUT=$(approve_tty y --approve-ee-migrate site)
 check '--approve-ee-migrate still works' '[[ "$OUT" == *"site: approved"* ]] && cmp -s "$APPROVED" "$site/.admin-scripts/ee-migrate.sh"'
