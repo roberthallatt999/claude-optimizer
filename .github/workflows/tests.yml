@@ -82,6 +82,9 @@ jobs:
           test-claude-sandbox.sh
           test-ddev-shim.sh
           test-ee-migrate-install.sh
+          push-env-install.sh
+          test-push-env.sh
+          projects/common/templates/push-env/push-env.sh
 
       - name: Run test suites
         # Bash 3.2 (macOS's /bin/bash) is checked locally: /bin/bash ./run-tests.sh
