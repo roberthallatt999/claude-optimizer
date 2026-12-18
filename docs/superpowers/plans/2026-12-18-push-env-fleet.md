@@ -329,6 +329,7 @@ Expected: every new case FAILs (no template yet).
 # Installed and updated by claude-config-repo/push-env-install.sh, which keeps the site config
 # block. Edit only that block. The Infisical project ID comes from the repo's .infisical.yaml.
 
+# shellcheck disable=SC2034  # read by push-env-install.sh
 PUSH_ENV_VERSION="1.0.0"
 
 # >>> site config
@@ -473,6 +474,7 @@ install_env_file() (
 # --- Mac-side helpers ---
 
 on_server() {
+  # shellcheck disable=SC2087  # expands here on purpose: it sends these function definitions
   ssh "$SSH_HOST" "bash -s" <<EOF
 export LC_ALL=C
 $(declare -f variable_names line_checksums format_problem file_mode describe_current install_env_file)
