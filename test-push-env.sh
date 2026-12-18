@@ -137,6 +137,82 @@ configure SITE_NAME TODO
 run
 check "TODO setting refuses to run" '[[ $rc -ne 0 && "$out" == *"SITE_NAME is still TODO"* ]]'
 
+new_site
+awk '!/^INFISICAL_FOLDER=/' "$script" > "$script.tmp" && mv "$script.tmp" "$script" && chmod 700 "$script"
+run
+check "missing setting refuses to run" '[[ $rc -ne 0 && "$out" == *"INFISICAL_FOLDER is missing"* ]]'
+
+# ---- Script: local writes ----
+new_site
+seed dev / "DB_PASS=MARKER_dev_pass" "DB_HOST=localhost" 'ODD=MARKER$a#b"c'
+run local
+check "local write creates the file" '[[ $rc -eq 0 && -f "$site/local.env" ]]'
+check "local write sets mode 600" '[[ "$(file_mode "$site/local.env")" == 600 ]]'
+check "value with \$ # and quotes arrives unchanged" 'grep -qF "ODD='"'"'MARKER\$a#b\"c'"'"'" "$site/local.env"'
+run local
+check "matching file is left alone" '[[ $rc -eq 0 && "$out" == *"Up to date"* ]]'
+seed dev / "NEW_NAME=MARKER_new"
+run local
+run local
+seed dev / "SECOND=MARKER_second"
+run local
+check "one backup kept" '[[ $(ls "$site"/local.env.bak-* | wc -l) -eq 1 ]]'
+
+# ---- Script: refusals ----
+new_site
+run prod
+check "empty export refuses" '[[ $rc -ne 0 && "$out" == *"has no variables"* ]]'
+printf 'A=MARKER_a\nB=MARKER_b\n' > "$server/prod/shared/site.env"
+cp "$server/prod/shared/site.env" "$work/before"
+seed prod / "A=MARKER_a"
+answer prod
+run prod
+check "export lacking a current name refuses" '[[ $rc -ne 0 && "$out" == *"Only on the file"*B* ]]'
+check "refused write leaves the file" 'cmp -s "$work/before" "$server/prod/shared/site.env"'
+printf '<?php\nreturn [];\n' > "$server/prod/shared/site.env"
+run prod
+check "PHP file refuses" '[[ $rc -ne 0 && "$out" == *"PHP"* ]]'
+printf 'export A=MARKER_a\n' > "$server/prod/shared/site.env"
+run prod
+check "export NAME= lines refuse" '[[ $rc -ne 0 && "$out" == *"export NAME="* ]]'
+
+# ---- Script: server writes and targets ----
+new_site
+seed prod / "A=MARKER_a"
+answer no
+run prod
+check "declined prod write changes nothing" '[[ $rc -ne 0 && ! -f "$server/prod/shared/site.env" ]]'
+answer prod
+run prod
+check "prod write after typing prod" '[[ $rc -eq 0 && -f "$server/prod/shared/site.env" ]]'
+check "prod file mode 600" '[[ "$(file_mode "$server/prod/shared/site.env")" == 600 ]]'
+chmod 644 "$server/prod/shared/site.env"
+run
+check "check reports a wrong mode" '[[ "$out" == *"Mode is 644, expected 600"* ]]'
+check "check skips empty staging" '[[ "$out" == *"prod ("* && "$out" != *"staging ("* ]]'
+run staging
+check "empty staging refused by name" '[[ $rc -ne 0 && "$out" == *"has no staging target"* ]]'
+configure STAGING_ENV_FILE "$server/staging/shared/site.env"
+seed staging / "S=MARKER_s"
+answer y
+run staging
+check "staging write when set" '[[ $rc -eq 0 && -f "$server/staging/shared/site.env" ]]'
+run
+check "check includes staging when set" '[[ "$out" == *"staging ("* ]]'
+configure PROD_ENV_FILE ""
+run prod
+check "empty prod refused by name" '[[ $rc -ne 0 && "$out" == *"has no prod target"* ]]'
+
+# ---- Script: GitHub ----
+new_site
+run
+check "check lists names missing in Infisical" '[[ "$out" == *"Missing in Infisical:"*SERVER_HOST* ]]'
+seed prod /github-actions "SERVER_HOST=MARKER_host" "SSH_PRIVATE_KEY=MARKER_key"
+answer y
+run github
+check "github sets both secrets" '[[ $rc -eq 0 && "$out" == *"Done: 2 secrets set"* ]]'
+check "github value arrives" '[[ "$(cat "$STUB_STATE/gh/SERVER_HOST")" == MARKER_host ]]'
+
 # ---- Last check: no value ever printed ----
 check "no output contains a value" '[[ "$all_output" != *MARKER* ]]'
 
