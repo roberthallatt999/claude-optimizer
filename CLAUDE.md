@@ -240,6 +240,23 @@ readable text such as `(brand green: not set)` rather than a fake value.
 
 ## Recent Changes
 
+- **`ai-config.allow`: files the developer vouches for (kit 2.5.0)** — fighting the guard over files
+  that hold no secrets (an EE `constants.php` under a blocked config folder) slowed work down, and the
+  only fix was editing the kit. A committed `ai-config.allow` at the project root lists project-relative
+  paths or globs (same narrowness rule as `[scan] allow`). The guard reads it on every call, so reads,
+  searches and commits of a listed file work as soon as it's saved; the content scan still runs.
+  `is_unliftable_path` keeps `.env*`, binary key stores, credential files, `*.secret/.token/.password`,
+  SSH/cloud folders and DDEV snapshots blocked regardless. Claude can't change the list: the guard denies
+  Edit/Write/MCP writes and any Bash command naming it (quotes and globs seen through) except plain reads
+  and `git add/commit/status/diff/log/show`; the policy adds `Edit`/`Write(**/ai-config.allow)` denies; the
+  dev container mounts it read-only and `--write` creates it. `--refresh` asks the guard
+  (`safety-guard.sh --allowed-paths`) which entries count, leaves out `Read()` rules that would block one
+  (native rules run before the hook and have no exceptions), reports ignored entries, and warns about
+  user-settings rules it can't touch. Found on the way: the settings merge never removed a rule for a
+  protected pattern the stack had dropped (cpsp kept `Read(**/system/user/config/**)`); a refresh now
+  removes rules written for the previous conf that neither the stack nor an edited conf still has. The EE
+  and Coilpack stacks block `database.php`/`local.config.php` by name instead of the whole
+  `system/user/config/` folder. Tests: `test-allow-file.sh` (69).
 - **EE upgrades and production data through the DDEV relay (kit 2.4.0, relay v5)** — inside the dev
   container `ddev upgrade local|staging|prod` and `ddev sync prod` run the site's gitignored
   `.admin-scripts/upgrade.sh` / `sync.sh` on the Mac, with real DDEV and the developer's SSH; EE's

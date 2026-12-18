@@ -58,7 +58,7 @@ import sandbox_policy  # noqa: E402
 import vscode_policy  # noqa: E402
 import review  # noqa: E402
 
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 TOOL = "ai-devcontainer"
 # Mac-side state shared by every container on this Mac: the DDEV relay, the egress CA, each
 # project's token file. Kit 1.x used ~/.cache/cps-devcontainer; ensure-relay.sh links one to
@@ -569,10 +569,13 @@ def base_image(p: Project) -> tuple[str, str]:
 
 def guardrail_mounts(p: Project) -> list[str]:
     out = []
-    for rel in (".claude/hooks", ".claude/settings.json", ".claude/settings.local.json", "ai-config.conf", ".mcp.json"):
+    for rel in (".claude/hooks", ".claude/settings.json", ".claude/settings.local.json", "ai-config.conf",
+                "ai-config.allow", ".mcp.json"):
         # ai-config.conf always: it sets what the sandbox reaches, so the container must not be
-        # able to create one either (--write creates an empty one first).
-        if (p.path / rel).exists() or rel == "ai-config.conf":
+        # able to create one either (--write creates an empty one first). ai-config.allow always,
+        # for the same reason: it lists files the guard treats as ordinary, and only the developer
+        # edits it (on the Mac; it is read-only in here).
+        if (p.path / rel).exists() or rel in ("ai-config.conf", "ai-config.allow"):
             out.append(f"      - ../{rel}:/workspace/{rel}:ro")
     out.append("      - ../.devcontainer:/workspace/.devcontainer:ro")
     if (p.path / ".git").is_dir():
@@ -1799,6 +1802,12 @@ def main() -> int:
                 sandbox_policy.safe_write(p.path, conf, b"# ai-config project policy (docs/guides/project-policy.md).\n"
                                           b"# [sandbox] here sets what the dev container may reach (docs/guides/sandbox.md).\n")
                 print("  -> created ai-config.conf so it can be mounted read-only (commit it)")
+            allow = p.path / "ai-config.allow"
+            if not allow.exists() and not allow.is_symlink():
+                sandbox_policy.safe_write(p.path, allow, b"# Files the safety guard treats as ordinary: one project-relative path or glob per line.\n"
+                                          b"# Only you edit this (Claude can't; it is read-only in the dev container). The content\n"
+                                          b"# scan still runs on listed files. See docs/guides/project-policy.md.\n")
+                print("  -> created ai-config.allow so it can be mounted read-only (commit it)")
             confirm_widening(p, dest, a.yes)
             changed = write_kit(p, dest, update=a.update and not a.force)
             print(f"  -> {dest}: " + (f"{len(changed)} file(s) written" if changed else "already current"))

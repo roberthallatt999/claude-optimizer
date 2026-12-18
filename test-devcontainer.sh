@@ -52,6 +52,7 @@ check "no organization's names in the generated files" \
 check "relay token mounted for a project without DDEV" 'grep -qE "relay/tokens/plain-[0-9a-f]{8}\.token:/run/ddev-relay/token:ro" "$O/docker-compose.yml"'
 check "the project key carries a hash of its folder" 'grep -qE "ensure-relay.sh .* plain-[0-9a-f]{8}" "$O/devcontainer.json"'
 check "ai-config.conf is mounted read-only even when missing" 'grep -q "../ai-config.conf:/workspace/ai-config.conf:ro" "$O/docker-compose.yml"'
+check "ai-config.allow is mounted read-only even when missing" 'grep -q "../ai-config.allow:/workspace/ai-config.allow:ro" "$O/docker-compose.yml"'
 check "init command starts the relay without DDEV" 'grep -q "ensure-relay.sh" "$O/devcontainer.json" && ! grep -q "ensure-ddev.sh" "$O/devcontainer.json"'
 check "sandbox-domains is installed in the image" 'grep -q "/usr/local/bin/sandbox-domains" "$O/Dockerfile"'
 check "kit sources name no organization" '! grep -rqiE "cps\.ca|paediatric|statements studio" "$KIT/ai-devcontainer.py" "$KIT/sandbox_policy.py" "$KIT/integrations"'

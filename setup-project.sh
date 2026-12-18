@@ -2203,6 +2203,20 @@ merge_settings_json() {
 PROTECTED_DENY=()
 PROTECTED_IGNORE=()
 PROTECTED_DENY_RULES_JSON="[]"
+# Read() rules an earlier run wrote for patterns the stack no longer blocks (the settings merge
+# is otherwise additive, so a narrowed pattern would leave its old folder rule behind for ever).
+STALE_PROTECTED_RULES_JSON="[]"
+
+# protected_conf_rules_json <conf> — the Read() rules for the patterns in a deployed conf.
+protected_conf_rules_json() {
+  local conf="$1" pat
+  if [[ ! -f "$conf" ]] || ! command -v jq &>/dev/null; then echo "[]"; return 0; fi
+  while IFS= read -r pat || [[ -n "$pat" ]]; do
+    pat="${pat%$'\r'}"
+    [[ -z "$pat" || "$pat" == '#'* || "$pat" == '['* ]] && continue
+    protected_read_rule "$pat"; echo
+  done < "$conf" | jq -R . | jq -s 'map(select(length > 0))'
+}
 
 # read_protected_conf <file> — append its [deny]/[ignore] patterns, skipping duplicates.
 read_protected_conf() {
@@ -2297,7 +2311,16 @@ apply_protected_paths() {
     echo ""
     printf '%s\n' ${PROTECTED_DENY[@]+"${PROTECTED_DENY[@]}"}
   } > "$conf"
+  local before_rules after_rules
+  before_rules=$(protected_conf_rules_json "$PROJECT_DIR/.claude/hooks/protected-paths.conf")
   install_file "$conf" "$PROJECT_DIR/.claude/hooks/protected-paths.conf"
+  # Stale: written for the conf this project had, and in neither the stack's list nor the conf
+  # now installed (an edited conf is kept, and its own patterns keep their rules).
+  after_rules=$(protected_conf_rules_json "$PROJECT_DIR/.claude/hooks/protected-paths.conf")
+  if command -v jq &>/dev/null; then
+    STALE_PROTECTED_RULES_JSON=$(jq -n --argjson b "$before_rules" --argjson a "$after_rules" \
+      --argjson n "$PROTECTED_DENY_RULES_JSON" '$b - $a - $n')
+  fi
 
   if [[ "$NO_CLAUDEIGNORE" != true ]]; then
     ignore_file="$work/.claudeignore"
@@ -2379,9 +2402,71 @@ apply_security_policy() {
     return 0
   fi
 
+  load_allowed_paths
+  local existing_local="{}"
+  if [[ -f "$PROJECT_DIR/.claude/settings.local.json" ]] && jq empty "$PROJECT_DIR/.claude/settings.local.json" 2>/dev/null; then
+    existing_local=$(cat "$PROJECT_DIR/.claude/settings.local.json")
+  fi
   merge_security_policy "$PROJECT_DIR/.claude/settings.local.json"
+  report_allowed_paths "$existing_local"
   if [[ "$SHARED_POLICY" == true ]]; then
     merge_security_policy "$PROJECT_DIR/.claude/settings.json"
+  fi
+}
+
+# --- ai-config.allow: files the developer vouches for --------------------------
+# The guard reads the list on every call. Claude Code's own Read() deny rules run before the
+# hook and have no exceptions, so a rule that matches an allowed path (a folder rule, or a
+# shared rule for a CMS config name) is left out of the project's settings; the guard still
+# blocks every other file it covered. Which entries count is the guard's own call
+# (safety-guard.sh --allowed-paths), so the two never disagree.
+ALLOWED_PATHS_JSON="[]"
+ALLOWED_PATHS_IGNORED=""
+JQ_READ_RULE_DEFS='
+def read_rule_re:
+  ltrimstr("Read(") | rtrimstr(")") | ascii_downcase
+  | gsub("(?<c>[.+^$(){}|\\[\\]\\\\])"; "\\\(.c)")
+  | gsub("\\*\\*/"; "\u0001") | gsub("\\*\\*"; "\u0002")
+  | gsub("\\*"; "[^/]*") | gsub("\\?"; "[^/]")
+  | gsub("\u0001"; "(.*/)?") | gsub("\u0002"; ".*")
+  | "^" + . + "$";
+def blocks_allowed($allowed):
+  (type == "string") and startswith("Read(") and endswith(")")
+  and (ltrimstr("Read(") | (startswith("/") or startswith("~")) | not)
+  and (read_rule_re as $re | any($allowed[]; test($re)));
+'
+
+load_allowed_paths() {
+  local out
+  ALLOWED_PATHS_JSON="[]"
+  ALLOWED_PATHS_IGNORED=""
+  [[ -e "$PROJECT_DIR/ai-config.allow" ]] && command -v jq &>/dev/null || return 0
+  out=$(CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$SCRIPT_DIR/projects/common/hooks/safety-guard.sh" --allowed-paths </dev/null 2>/dev/null) || true
+  ALLOWED_PATHS_JSON=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "ok" { print tolower($2) }' | jq -R . | jq -s 'map(select(length > 0))')
+  ALLOWED_PATHS_IGNORED=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "ignored" { print $2 "\t" $3 }')
+}
+
+# report_allowed_paths <existing settings JSON> — what the list changed, and what still blocks it.
+report_allowed_paths() {
+  local existing="$1" n dropped user_hits entry why rule
+  local user_settings="${AI_CONFIG_USER_SETTINGS:-$HOME/.claude/settings.json}"
+  [[ -e "$PROJECT_DIR/ai-config.allow" ]] && command -v jq &>/dev/null || return 0
+  n=$(printf '%s' "$ALLOWED_PATHS_JSON" | jq 'length')
+  dropped=$(jq -rn --argjson e "$existing" --slurpfile p "$SECURITY_POLICY_FILE" --argjson extra "$PROTECTED_DENY_RULES_JSON" \
+      --argjson allowed "$ALLOWED_PATHS_JSON" "$JQ_READ_RULE_DEFS"'
+    (($e.permissions.deny // []) + ($p[0].permissions.deny // []) + $extra) | unique[] | select(blocks_allowed($allowed))')
+  echo -e "  ${GREEN}✓${NC} ai-config.allow: $n listed path(s) treated as ordinary files (the content scan still runs on them)"
+  while IFS= read -r rule; do
+    [[ -n "$rule" ]] && echo -e "      left out of settings: $rule (the guard still blocks what it covered that isn't listed)"
+  done <<< "$dropped"
+  while IFS=$'\t' read -r entry why; do
+    [[ -n "$entry" ]] && echo -e "  ${YELLOW}⚠${NC}  ai-config.allow: '$entry' ignored — $why"
+  done <<< "$ALLOWED_PATHS_IGNORED"
+  if [[ -f "$user_settings" ]] && jq empty "$user_settings" 2>/dev/null; then
+    user_hits=$(jq -r --argjson allowed "$ALLOWED_PATHS_JSON" "$JQ_READ_RULE_DEFS"'(.permissions.deny // [])[] | select(blocks_allowed($allowed))' "$user_settings")
+    while IFS= read -r rule; do
+      [[ -n "$rule" ]] && echo -e "  ${YELLOW}⚠${NC}  $rule in your user settings ($(basename "$user_settings"), every project) still blocks a listed file for the Read tool. Bash reads and commits work; to open it with Read too, remove that rule there."
+    done <<< "$user_hits"
   fi
 }
 
@@ -2399,13 +2484,15 @@ merge_security_policy() {
   fi
 
   if ! merged=$(printf '%s' "$existing" | jq -s --argjson extra "$PROTECTED_DENY_RULES_JSON" \
-      --argjson retired "$RETIRED_POLICY_DENY" "$JQ_SETTINGS_DEFS"'
+      --argjson retired "$RETIRED_POLICY_DENY" --argjson stale "$STALE_PROTECTED_RULES_JSON" \
+      --argjson allowed "$ALLOWED_PATHS_JSON" "$JQ_SETTINGS_DEFS$JQ_READ_RULE_DEFS"'
     .[0] as $e | .[1] as $p |
     ($p.hooks.PreToolUse[0].matcher // null) as $matcher |
     ((if ($e | has("$schema")) then {} else {"$schema": $p["$schema"]} end) + $e)
     | .enableAllProjectMcpServers = ($e.enableAllProjectMcpServers // false)
     | .permissions = (($e.permissions // {})
-        | .deny = union(union(($e.permissions.deny // []) - $retired; $p.permissions.deny); $extra)
+        | .deny = (union(union(($e.permissions.deny // []) - $retired - $stale; $p.permissions.deny); $extra)
+                   | map(select(blocks_allowed($allowed) | not)))
         | .ask = union($e.permissions.ask; $p.permissions.ask)
         | if $p.permissions.allow then .allow = union($e.permissions.allow; $p.permissions.allow) else . end)
     | .hooks = ((.hooks // {}) | merge_hooks($p.hooks))

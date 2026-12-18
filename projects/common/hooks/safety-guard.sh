@@ -26,9 +26,14 @@
 set -uo pipefail
 
 # --pre-commit: run as a git pre-commit hook (no JSON on stdin); see staged_leaks below.
+# --allowed-paths: print how ai-config.allow in $CLAUDE_PROJECT_DIR is read, one line per entry:
+#   ok<TAB>entry  |  ignored<TAB>entry<TAB>reason   (used by setup-project.sh on every run)
 GUARD_MODE=hook
 if [[ "${1:-}" == --pre-commit ]]; then
   GUARD_MODE="pre-commit"
+  input=""
+elif [[ "${1:-}" == --allowed-paths ]]; then
+  GUARD_MODE="allowed-paths"
   input=""
 else
   input="$(cat)"
@@ -111,6 +116,24 @@ done
 #   allow = test-*.sh, tests/fixtures/**
 # Content scanning (reads, searches, commits) skips those project-relative globs. Path
 # rules still apply, so .env or a key file can't be allowed. Editing ai-config.conf asks.
+# policy_glob_ok <glob> — true when a project-relative glob is narrow enough to vouch for.
+# The literal part before the first wildcard must be a whole folder ("tests/fixtures/…") or a
+# file-name prefix of 4+ characters ending in - _ or . ("test-*.sh"); a glob-free path always
+# passes. "*", "**", "*.php" or "t*" would reach far beyond what anyone checked: refused.
+policy_glob_ok() {
+  local g="$1" lit s seg_ok=1 segs
+  [[ -n "$g" && "$g" != /* && "$g" != *..* ]] || return 1
+  lit="${g%%[*?[]*}"
+  # Every folder segment needs a letter or digit: "./**" or ".../**" must not pass as a folder.
+  # (An empty literal is no prefix at all, and an empty array under set -u kills bash 3.2.)
+  [[ -n "${lit%/}" ]] || return 1
+  IFS=/ read -ra segs <<< "${lit%/}"
+  for s in "${segs[@]}"; do [[ "$s" =~ [A-Za-z0-9] ]] || seg_ok=0; done
+  [[ $seg_ok == 1 ]] || return 1
+  [[ "$lit" == "$g" || "$lit" =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*/$ \
+     || "$lit" =~ ^([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.]{3,}[-_.]$ ]]
+}
+
 SCAN_ALLOW=()
 if [[ -n "${CLAUDE_PROJECT_DIR:-}" && -f "$CLAUDE_PROJECT_DIR/ai-config.conf" ]]; then
   _sec=""
@@ -125,20 +148,27 @@ if [[ -n "${CLAUDE_PROJECT_DIR:-}" && -f "$CLAUDE_PROJECT_DIR/ai-config.conf" ]]
       # The literal part before the first wildcard must be a whole folder ("tests/fixtures/…")
       # or a file-name prefix of 4+ characters ending in - _ or . ("test-*.sh"). "*", "**",
       # "*.php" or "t*" would switch the scan off far beyond a fixture folder: ignored.
-      [[ -n "$_g" && "$_g" != /* && "$_g" != *..* ]] || continue
-      _lit="${_g%%[*?[]*}"
-      # Every folder segment needs a letter or digit: "./**" or ".../**" must not pass as a folder.
-      # (An empty literal is no prefix at all, and an empty array under set -u kills bash 3.2.)
-      [[ -n "${_lit%/}" ]] || continue
-      _seg_ok=1
-      IFS=/ read -ra _segs <<< "${_lit%/}"
-      for _s in "${_segs[@]}"; do [[ "$_s" =~ [A-Za-z0-9] ]] || _seg_ok=0; done
-      if [[ $_seg_ok == 1 ]] && [[ "$_lit" == "$_g" || "$_lit" =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*/$ \
-            || "$_lit" =~ ^([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.]{3,}[-_.]$ ]]; then
-        SCAN_ALLOW+=("$_g")
-      fi
+      policy_glob_ok "$_g" && SCAN_ALLOW+=("$_g")
     done
   done < "$CLAUDE_PROJECT_DIR/ai-config.conf"
+fi
+
+# --- Files the developer vouches for (ai-config.allow) ------------------------
+# One project-relative path or glob per line, # for comments. A listed file is treated like
+# any ordinary file: the name rules below no longer block it, the content scan still does.
+# Only the developer edits this file: every Claude write to it is denied (file tools, MCP,
+# Bash), and the dev container mounts it read-only. Read on every call, so a saved change
+# applies at once. UNLIFTABLE below stays blocked whatever is listed.
+ALLOW_FILE="ai-config.allow"
+PATH_ALLOW=()
+if [[ -n "${CLAUDE_PROJECT_DIR:-}" && -f "$CLAUDE_PROJECT_DIR/$ALLOW_FILE" && ! -L "$CLAUDE_PROJECT_DIR/$ALLOW_FILE" ]]; then
+  while IFS= read -r _l || [[ -n "$_l" ]]; do
+    _l="${_l%$'\r'}"; _l="${_l%%#*}"
+    _l="${_l#"${_l%%[![:space:]]*}"}"; _l="${_l%"${_l##*[![:space:]]}"}"
+    _l="${_l#./}"
+    [[ -n "$_l" ]] || continue
+    policy_glob_ok "$_l" && PATH_ALLOW+=("$(lower "$_l")")
+  done < "$CLAUDE_PROJECT_DIR/$ALLOW_FILE"
 fi
 
 # glob_to_re <glob> — a path-aware regex: "**" crosses "/", "*" and "?" don't.
@@ -173,6 +203,23 @@ scan_allowed() {
   while [[ "$rel" == */./* ]]; do rel="${rel//\/.\//\/}"; done
   [[ "$rel" == /* || "/$rel/" == */../* ]] && return 1
   for g in "${SCAN_ALLOW[@]}"; do
+    re="$(glob_to_re "$g")"
+    [[ "$rel" =~ $re ]] && return 0
+  done
+  return 1
+}
+
+# path_allowed <lowercased path> — true when ai-config.allow lists it (relative to the project).
+path_allowed() {
+  local rel="$1" g re root
+  [[ ${#PATH_ALLOW[@]} -gt 0 ]] || return 1
+  root="$(lower "${CLAUDE_PROJECT_DIR:-}")"
+  [[ -n "$root" ]] && rel="${rel#"$root"/}"
+  while [[ "$rel" == ./* ]]; do rel="${rel#./}"; done
+  while [[ "$rel" == *//* ]]; do rel="${rel//\/\//\/}"; done
+  while [[ "$rel" == */./* ]]; do rel="${rel//\/.\//\/}"; done
+  [[ "$rel" == /* || "/$rel/" == */../* ]] && return 1
+  for g in "${PATH_ALLOW[@]}"; do
     re="$(glob_to_re "$g")"
     [[ "$rel" =~ $re ]] && return 0
   done
@@ -216,26 +263,70 @@ is_secret_path() {
   case "$base" in
     *.example|*.sample|*.template|*.dist|*.defaults|*.tpl) return 1 ;;
     process.env|*meta.env) return 1 ;;   # JS identifiers, not files
+  esac
+  is_unliftable_path "$p" && return 0
+  # Everything below is a name that usually holds a secret, not one that always does: the
+  # developer may vouch for a file in ai-config.allow, and the content scan still checks it.
+  path_allowed "$p" && return 1
+  case "$base" in
+    # Not .crt/.cer/.csr: certificates and requests are public. A PEM private key in a .key,
+    # .pem or .priv file is still caught when it's read (BEGIN … PRIVATE KEY).
+    *.pem|*.key|*.priv) return 0 ;;
+    wp-config.php|wp-config-local.php|wp-salt.php|config.local.php|database.yml|database.yaml) return 0 ;;
+  esac
+  case "$p" in
+    user/config/config.php|*/user/config/config.php) return 0 ;;
+  esac
+  matches_protected "$p"
+}
+
+# is_unliftable_path <lowercased path> — blocked even when ai-config.allow lists it. Each is a
+# secret by definition, binary the content scan can't see into, or a database dump (personal
+# data no scan finds).
+is_unliftable_path() {
+  local p="$1" base="${1##*/}"
+  case "$base" in
     .env*|*.env) return 0 ;;
     id_rsa|id_rsa.pub|id_dsa|id_ecdsa|id_ed25519|id_ed25519.pub) return 0 ;;
-    # Not .crt/.cer/.csr: certificates and requests are public, and a PEM private key pasted into
-    # one is still caught when it's read (BEGIN … PRIVATE KEY). .der stays: binary DER private
-    # keys use it, and the text scan can't see inside them.
-    *.pem|*.key|*.p12|*.pfx|*.jks|*.keystore|*.priv|*.der) return 0 ;;
+    # .der stays: binary DER private keys use it, and the text scan can't see inside them.
+    *.p12|*.pfx|*.jks|*.keystore|*.der) return 0 ;;
     *.secret|*.secrets|*.token|*.password) return 0 ;;
     credentials.json|*-credentials.json|*service-account*.json|application_default_credentials.json) return 0 ;;
     secrets.json|secrets.yml|secrets.yaml|vault.yml|vault.yaml|auth.json) return 0 ;;
     .git-credentials|.netrc|.npmrc|.yarnrc|.pypirc|.pgpass|.my.cnf|.htpasswd) return 0 ;;
     .mysql*.cnf|.my*.cnf|mysql*-prod*.cnf|mysql*-stag*.cnf) return 0 ;;   # e.g. ~/.mysql-site-prod.cnf
-    wp-config.php|wp-config-local.php|wp-salt.php|config.local.php|database.yml|database.yaml) return 0 ;;
   esac
   case "$p" in
     .ssh/*|*/.ssh/*|.aws/*|*/.aws/credentials|*/.aws/config|.azure/*|*/.azure/*) return 0 ;;
     .doppler/*|*/.doppler/*|.doppler|*/.doppler) return 0 ;;   # the CLI's offline copy of fetched secrets
-    user/config/config.php|*/user/config/config.php|*.ddev/db_snapshots/*|*.ddev/import-db/*) return 0 ;;
+    *.ddev/db_snapshots/*|*.ddev/import-db/*) return 0 ;;
   esac
-  matches_protected "$p"
+  return 1
 }
+
+# is_allow_file <lowercased path> — ai-config.allow, which only the developer may change.
+is_allow_file() { [[ "${1##*/}" == "$ALLOW_FILE" ]]; }
+ALLOW_REASON="Blocked by ai-config safety guard: ai-config.allow is the developer's own list of files Claude may treat as ordinary, and only the developer edits it. Tell them the exact line to add (a project-relative path) and why the file holds no secrets; they add it in their editor, and it applies as soon as they save."
+
+if [[ "$GUARD_MODE" == allowed-paths ]]; then
+  _af="${CLAUDE_PROJECT_DIR:-}/$ALLOW_FILE"
+  [[ -n "${CLAUDE_PROJECT_DIR:-}" && -f "$_af" ]] || exit 0
+  if [[ -L "$_af" ]]; then printf 'ignored\t%s\t%s\n' "$ALLOW_FILE" "it is a symlink; only a real file is read"; exit 0; fi
+  while IFS= read -r _l || [[ -n "$_l" ]]; do
+    _l="${_l%$'\r'}"; _l="${_l%%#*}"
+    _l="${_l#"${_l%%[![:space:]]*}"}"; _l="${_l%"${_l##*[![:space:]]}"}"
+    _l="${_l#./}"
+    [[ -n "$_l" ]] || continue
+    if ! policy_glob_ok "$_l"; then
+      printf 'ignored\t%s\t%s\n' "$_l" "too broad, absolute or uses .. (a glob needs a folder, or a name of 4+ characters, before its first wildcard)"
+    elif is_unliftable_path "$(lower "$_l")"; then
+      printf 'ignored\t%s\t%s\n' "$_l" "always blocked (.env files, key stores, credential files, database snapshots)"
+    else
+      printf 'ok\t%s\n' "$_l"
+    fi
+  done < "$_af"
+  exit 0
+fi
 
 # EE's <system folder>/user/config/config.php (system/, or renamed: plbmin/, lcmin/…) is a
 # secret path but tracked (see git_stage_only).
@@ -612,6 +703,15 @@ case "$tool" in
     else
       ask_re=" ($MCP_ASK) "
     fi
+    # Only a read-led tool may touch ai-config.allow (a filesystem server's write_file, an edit,
+    # a move or a GitHub push of it would change the developer's own list).
+    if [[ -z "$read_led" ]]; then
+      for key in .tool_input.path .tool_input.file_path .tool_input.filename .tool_input.filePath \
+                 .tool_input.destination .tool_input.source; do
+        val="$(json_field "$key")"
+        [[ -n "$val" ]] && is_allow_file "$(lower "$val")" && decide deny "$ALLOW_REASON"
+      done
+    fi
     if [[ "$mcp_words" =~ $ask_re ]]; then
       verb="${BASH_REMATCH[1]}${BASH_REMATCH[3]:-}"
       case "$verb" in
@@ -663,6 +763,9 @@ case "$tool" in
       [[ -n "$val" ]] || continue
       [[ -n "$target" ]] || target="$val"
       lval="$(lower "$val")"
+      if [[ "$tool" != "Read" && "$tool" != "Grep" ]] && is_allow_file "$lval"; then
+        decide deny "$ALLOW_REASON"
+      fi
       if is_secret_path "$lval"; then
         decide deny "Blocked by ai-config safety guard: '${val##*/}' $SECRET_REASON"
       fi
@@ -784,6 +887,45 @@ lc="$(lower "$cmd_scan")"
 lc="${lc//$'\n'/;}"
 
 m() { [[ "$lc" =~ $1 ]]; }
+
+# --- ai-config.allow: the developer's own list --------------------------------
+# A command that names it (quotes and backslashes dropped, so ai-config.al''low counts, and a
+# glob such as ai-config.* or *.allow that could reach it) may only read it, or move it between
+# working tree, index and history with git. Every other form is denied: Claude never changes
+# which files the guard treats as ordinary. A commit message in a quoted heredoc is data.
+_al_raw="$(lower "$cmd")"
+_al_flat="${_al_raw//[\"\'\\]/}"
+if [[ "$_al_flat" == *"$ALLOW_FILE"* || "$_al_flat" =~ ai-config\.[a-z]*[*?[] || "$_al_flat" =~ [*?]\.?allow ]]; then
+  _al_check="$_al_raw"
+  _al_first="${_al_raw%%$'\n'*}"
+  _al_hd_re="^[[:space:]]*git[[:space:]]+commit[^;&|<>]*[[:space:]]-f[[:space:]]+-[[:space:]]*<<-?[[:space:]]*['\"]([a-z_][a-z0-9_]*)['\"][[:space:]]*$"
+  if [[ "$_al_raw" == *$'\n'* && "$_al_first" =~ $_al_hd_re ]]; then
+    _al_tag="${BASH_REMATCH[1]}"
+    _al_check="${_al_first%%<<*}"
+    _al_in=1
+    while IFS= read -r _al_line; do
+      if [[ $_al_in == 1 ]]; then
+        [[ "${_al_line#"${_al_line%%[![:space:]]*}"}" == "$_al_tag" ]] && _al_in=0
+        continue
+      fi
+      _al_check+=$'\n'"$_al_line"
+    done <<< "${_al_raw#*$'\n'}"
+    [[ $_al_in == 1 ]] && _al_check="$_al_raw"   # unterminated: judge the whole command
+  fi
+  _al_check="$(printf '%s' "$_al_check" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")"
+  _al_check="${_al_check//$'\n'/;}"
+  _al_read_re='^(cat|head|tail|less|more|wc|grep|egrep|fgrep|rg|diff|ls|stat|file|git[[:space:]]+(add|status|diff|log|show|commit|blame|ls-files))([[:space:]][^<>`$()]*)?$'
+  IFS=$'\037' read -ra _al_segs <<< "$(printf '%s' "$_al_check" | sed -E 's/[;&|]+/'$'\037''/g')"
+  for _al_seg in ${_al_segs[@]+"${_al_segs[@]}"}; do
+    _al_seg="${_al_seg#"${_al_seg%%[![:space:]]*}"}"; _al_seg="${_al_seg%"${_al_seg##*[![:space:]]}"}"
+    [[ -n "$_al_seg" ]] || continue
+    if ! [[ "$_al_seg" =~ $_al_read_re ]] || [[ "$_al_seg" == *--output* ]]; then
+      decide deny "$ALLOW_REASON"
+    fi
+  done
+  # A redirection or substitution anywhere (even one sed's quote-stripping hid) writes or runs.
+  [[ "$_al_check" =~ [\<\>\`]|\$\( ]] && decide deny "$ALLOW_REASON"
+fi
 
 # Start of a command segment (including inside quotes, e.g. bash -c "git push"),
 # allowing env assignments and wrappers (sudo, xargs…).

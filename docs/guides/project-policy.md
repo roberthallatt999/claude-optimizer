@@ -163,6 +163,36 @@ allow = tests/fixtures/**, test-*.sh
 
 This only skips the content check. Files like `.env`, keys and database dumps stay blocked whatever you list.
 
+## `ai-config.allow`: files you know hold no secrets
+
+The guard blocks some files by name: a stack's config folder, `config.local.php`, `*.sql`, `*.key`. When you
+know one of them holds no secrets, list it in `ai-config.allow`, a separate file next to `ai-config.conf`:
+
+```text
+# One project-relative path or glob per line.
+system/user/config/constants.php
+storage/schema/*.sql
+```
+
+- **It works when you save.** The guard reads the file on every call, so reading, searching and committing a
+  listed file work at once.
+- **A refresh finishes the job.** Claude Code's own `Read()` deny rules run before the guard and can't make
+  exceptions. So `ai-config --refresh` leaves out any rule that would block a listed file, and names it.
+  Rules in your user settings (`~/.claude/settings.json`) apply to every project, and a refresh can't touch
+  them. It warns about those instead: Bash reads and commits still work, only the Read tool stays blocked.
+- **Only you edit it.** The guard refuses every Claude write to the file: Edit, Write, MCP file tools and any
+  Bash command that names it, except plain reads and `git add`/`commit`/`status`/`diff`/`log`/`show`. In a
+  dev container it's mounted read-only, so edit it on the Mac. If Claude needs a file opened, it tells you
+  the line to add.
+- **The content scan still runs.** A listed file that turns out to hold a password or key is still blocked
+  when read or committed.
+- **Some files can't be listed:** `.env` files, `.p12`/`.pfx`/`.jks`/`.keystore`/`.der` key stores, SSH and
+  cloud credentials, `credentials.json`-type files, `*.secret`/`*.token`/`*.password`, and DDEV database
+  snapshots. Globs need a folder, or a name of 4+ characters, before the first wildcard (`*`, `**` and
+  `*.php` are ignored). A refresh lists each ignored line and why.
+
+Commit the file, so a fresh clone gets the same list. Take a line out and the next refresh restores its rule.
+
 ## `[gitignore]`: lines ai-config must not add
 
 ai-config adds `.gitignore` lines suited to the stack. If this project is different (say it commits its
