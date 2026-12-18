@@ -49,8 +49,8 @@ On top of the shared list, each stack blocks its own sensitive files:
 |---|---|
 | WordPress | `wp-config.php`, `wp-salt.php`, backup plugin folders, `*.sql` |
 | WordPress (Bedrock) | `config/environments/`, backup folders, `*.sql` |
-| ExpressionEngine | `system/user/config/`, `*.sql` |
-| Coilpack | `system/user/config/`, Laravel session files, `*.sql` |
+| ExpressionEngine | `database.php` and `local.config.php` in `system/user/config/` (`config.php` and `license.key` are blocked on every stack), `*.sql` |
+| Coilpack | `database.php` and `local.config.php` in `system/user/config/`, Laravel session files, `*.sql` |
 | Craft CMS | `storage/backups/`, `storage/runtime/validation.key`, `*.sql` |
 | Next.js, T3 | `.vercel/project.json`, `prisma/*.db` |
 | Astro + Strapi | `backend/.env`, `backend/.tmp/` |
