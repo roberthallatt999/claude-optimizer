@@ -59,6 +59,10 @@ On top of the shared list, each stack blocks its own sensitive files:
 On a CMS site a loose `.sql` file is almost always a database dump, so it's blocked. On a JavaScript site it's
 more likely a migration, so it stays readable.
 
+When a blocked file holds nothing secret, list it in the project's `ai-config.allow`. It applies as soon as
+you save, and only you can change it. See
+[`ai-config.allow`](project-policy.md#ai-configallow-files-you-know-hold-no-secrets).
+
 ## Live servers
 
 Tell ai-config which servers are production in `ai-config.conf`. Claude is then blocked from changing them, while

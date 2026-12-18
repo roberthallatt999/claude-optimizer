@@ -86,7 +86,9 @@
       "Read(**/vault.yml)",
       "Read(**/wp-config-local.php)",
       "Read(**/wp-config.php)",
-      "Read(**/wp-salt.php)"
+      "Read(**/wp-salt.php)",
+      "Edit(**/ai-config.allow)",
+      "Write(**/ai-config.allow)"
     ]
   },
   "hooks": {
