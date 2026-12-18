@@ -239,8 +239,9 @@ EOF
 chmod +x "$fake_bin/docker"
 egress_with_fake_docker() { # egress_with_fake_docker <ratelimit|broken>: the suite's output
   : > "$fake_bin/$1.log"
+  # The docker here is fake, so CI's AI_CONFIG_SKIP_DOCKER_TESTS=1 must not skip this run.
   PATH="$fake_bin:$PATH" FAKE_DOCKER_PULL=$1 FAKE_DOCKER_LOG="$fake_bin/$1.log" \
-    AI_CONFIG_PULL_RETRY_DELAY=0 bash "$HERE/test-egress-proxy.sh" 2>&1
+    AI_CONFIG_PULL_RETRY_DELAY=0 AI_CONFIG_SKIP_DOCKER_TESTS=0 bash "$HERE/test-egress-proxy.sh" 2>&1
 }
 out_ratelimit=$(egress_with_fake_docker ratelimit); rc_ratelimit=$?
 out_broken=$(egress_with_fake_docker broken); rc_broken=$?
