@@ -254,6 +254,116 @@ printf '<?php\n' > "$site/local.env"
 run import local
 check "import refuses a PHP file" '[[ $rc -ne 0 && "$out" == *"PHP"* ]]'
 
+# ---- Installer ----
+# make_repo <dir>: an empty git repo with the folders the fixtures write into.
+make_repo() {
+  rm -rf "$1"
+  mkdir -p "$1/.admin-scripts" "$1/.github/deploy-scripts" "$1/.github/workflows"
+  git init -q "$1"
+}
+setting_in() { sed -nE "s/^$2=\"([^\"]*)\".*/\1/p" "$1/.admin-scripts/push-env.sh" | head -1; }
+
+# EE without staging (cfk-like): upgrade.sh lists a staging path, which must be ignored.
+ee="$work/ee"
+make_repo "$ee"
+mkdir -p "$ee/system/ee"
+printf 'SSH_HOST="websvr-ee"\nPROD_PATH="/srv/ee/httpdocs/current"\nHAS_STAGING="no"\nSTAGING_PATH=""\n' \
+  > "$ee/.admin-scripts/ee-migrate.sh"
+printf 'SSH_HOST="websvr-ee"\nSTAGING_PATH="/srv/stg.ee/httpdocs/current"\n' > "$ee/.admin-scripts/upgrade.sh"
+# shellcheck disable=SC2016  # literal deploy-script text
+printf 'ln -s "${BASE_PATH}/shared/.env.php" .env.php\n' > "$ee/.github/deploy-scripts/ee-production.sh"
+# shellcheck disable=SC2016
+printf 'h: ${{ secrets.SERVER_HOST }}\np: ${{ secrets.PROD_DB_PASS }}\ns: ${{ secrets.STAGE_DB_PASS }}\nt: ${{ secrets.GITHUB_TOKEN }}\n' \
+  > "$ee/.github/workflows/deploy-ee-production.yml"
+"$INSTALL" "$ee" > "$work/install-out" 2>&1
+rc=$?
+check "EE install succeeds" '[[ $rc -eq 0 && -x "$ee/.admin-scripts/push-env.sh" ]]'
+check "EE local file" '[[ "$(setting_in "$ee" LOCAL_ENV_FILE)" == .env.php ]]'
+check "EE prod file in shared/" '[[ "$(setting_in "$ee" PROD_ENV_FILE)" == /srv/ee/httpdocs/shared/.env.php ]]'
+check "EE staging ignored without a staging deploy" '[[ -z "$(setting_in "$ee" STAGING_ENV_FILE)" ]]'
+check "EE ssh host" '[[ "$(setting_in "$ee" SSH_HOST)" == websvr-ee ]]'
+check "EE github names: no STAGE_, no GITHUB_TOKEN" '[[ "$(setting_in "$ee" GITHUB_SECRET_NAMES)" == "PROD_DB_PASS SERVER_HOST" ]]'
+check "site name left TODO and reported" '[[ "$(setting_in "$ee" SITE_NAME)" == TODO ]] && grep -q "TODO: SITE_NAME" "$work/install-out"'
+check "gitignore line added" '[[ $(grep -c "^\.admin-scripts/push-env\.sh$" "$ee/.gitignore") -eq 1 ]]'
+
+# Update keeps the block; gitignore line not added twice.
+awk '{ if (index($0, "SITE_NAME=\"") == 1) print "SITE_NAME=\"Kept Site\""; else print }' \
+  "$ee/.admin-scripts/push-env.sh" > "$work/tmp" && mv "$work/tmp" "$ee/.admin-scripts/push-env.sh"
+"$INSTALL" "$ee" > "$work/install-out" 2>&1
+check "update keeps the site block" '[[ "$(setting_in "$ee" SITE_NAME)" == "Kept Site" ]]'
+check "update reports the version" 'grep -q "updated 1.0.0 (was 1.0.0)" "$work/install-out"'
+check "gitignore line still once" '[[ $(grep -c "^\.admin-scripts/push-env\.sh$" "$ee/.gitignore") -eq 1 ]]'
+
+# Craft with staging, no shared link: base-deploy's <base>/.env; settings from sync.sh.
+craft="$work/craft"
+make_repo "$craft"
+touch "$craft/craft"
+printf 'SSH_HOST="websvr-c"\nPROD_REMOTE_PATH="/srv/c/httpdocs/current"\nDEV_REMOTE_PATH="/srv/stg.c/httpdocs/current"\n' \
+  > "$craft/.admin-scripts/sync.sh"
+# shellcheck disable=SC2016
+printf 's: ${{ secrets.STAGE_DB_PASS }}\n' > "$craft/.github/workflows/deploy-c-staging.yml"
+"$INSTALL" "$craft" >/dev/null 2>&1
+check "Craft local file" '[[ "$(setting_in "$craft" LOCAL_ENV_FILE)" == .env ]]'
+check "Craft prod file at base" '[[ "$(setting_in "$craft" PROD_ENV_FILE)" == /srv/c/httpdocs/.env ]]'
+check "Craft staging file at base" '[[ "$(setting_in "$craft" STAGING_ENV_FILE)" == /srv/stg.c/httpdocs/.env ]]'
+check "staging site keeps STAGE_ names" '[[ "$(setting_in "$craft" GITHUB_SECRET_NAMES)" == STAGE_DB_PASS ]]'
+
+# Laravel linking ${SHARED_DIR}/.env (statements-studio style).
+lar="$work/laravel"
+make_repo "$lar"
+touch "$lar/artisan"
+printf 'SSH_HOST="websvr-l"\nPROD_REMOTE_PATH="/srv/l/current"\n' > "$lar/.admin-scripts/sync.sh"
+# shellcheck disable=SC2016
+printf 'ln -sfn "${SHARED_DIR}/.env" "${RELEASE_DIR}/.env"\n' > "$lar/.github/deploy-scripts/l-production.sh"
+"$INSTALL" "$lar" >/dev/null 2>&1
+check "Laravel prod file in shared/" '[[ "$(setting_in "$lar" PROD_ENV_FILE)" == /srv/l/shared/.env ]]'
+
+# Coilpack: matches EE and Laravel, must be detected first.
+coil="$work/coil"
+make_repo "$coil"
+mkdir -p "$coil/ee/system/ee"
+touch "$coil/artisan"
+printf 'SSH_HOST="websvr-d"\nPROD_PATH="/srv/d/httpdocs/current"\nHAS_STAGING="no"\n' > "$coil/.admin-scripts/ee-migrate.sh"
+"$INSTALL" "$coil" >/dev/null 2>&1
+check "Coilpack local file" '[[ "$(setting_in "$coil" LOCAL_ENV_FILE)" == .env ]]'
+check "Coilpack prod file at base" '[[ "$(setting_in "$coil" PROD_ENV_FILE)" == /srv/d/httpdocs/.env ]]'
+
+# No admin scripts: base path unknown.
+bare="$work/bare"
+make_repo "$bare"
+touch "$bare/artisan"
+"$INSTALL" "$bare" > "$work/install-out" 2>&1
+rc=$?
+check "unknown base path left TODO" '[[ $rc -eq 0 && "$(setting_in "$bare" PROD_ENV_FILE)" == TODO ]]'
+
+# Pre-1.0 copy (cps/cfk) with the old markers is converted, its values kept.
+old="$work/old"
+make_repo "$old"
+printf '#!/bin/bash\n# ---- Site settings ----\nSITE_NAME="Old Site"\nSSH_HOST="websvr-o"\n# ---- End of site settings ----\necho old logic\n' \
+  > "$old/.admin-scripts/push-env.sh"
+"$INSTALL" "$old" > "$work/install-out" 2>&1
+check "old markers converted" 'grep -q "^# >>> site config" "$old/.admin-scripts/push-env.sh" && ! grep -q "Site settings" "$old/.admin-scripts/push-env.sh"'
+check "old values kept" '[[ "$(setting_in "$old" SITE_NAME)" == "Old Site" ]]'
+check "old logic replaced" '! grep -q "echo old logic" "$old/.admin-scripts/push-env.sh"'
+check "pre-1.0 reported" 'grep -q "was pre-1.0" "$work/install-out"'
+
+# A copy with no recognisable block is refused and left alone.
+nob="$work/nob"
+make_repo "$nob"
+echo "no markers here" > "$nob/.admin-scripts/push-env.sh"
+"$INSTALL" "$nob" >/dev/null 2>&1
+rc=$?
+check "no-block copy exits 2" '[[ $rc -eq 2 ]]'
+check "no-block copy unchanged" '[[ "$(cat "$nob/.admin-scripts/push-env.sh")" == "no markers here" ]]'
+
+# A repo that already ignores .admin-scripts gets no extra line.
+ign="$work/ign"
+make_repo "$ign"
+touch "$ign/craft"
+printf '/.admin-scripts\n' > "$ign/.gitignore"
+"$INSTALL" "$ign" >/dev/null 2>&1
+check "ignored folder needs no line" '! grep -q "push-env" "$ign/.gitignore"'
+
 # ---- Last check: no value ever printed ----
 check "no output contains a value" '[[ "$all_output" != *MARKER* ]]'
 
