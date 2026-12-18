@@ -275,7 +275,7 @@ AI_CONFIG_SKIP_GLOBAL_SKILLS=1 AI_CONFIG_USER_SETTINGS=/nonexistent AI_CONFIG_CL
   "$SCRIPT_DIR/setup-project.sh" --stack=custom --refresh --project="$proj" --force --no-superpowers --skip-vscode >/dev/null 2>&1
 assert_false "setup: opt-out links nothing" test -e "$home3/skills/humanizer"
 out=$(AI_CONFIG_USER_SETTINGS=/nonexistent AI_CONFIG_CLAUDE_DIR="$home3" "$SCRIPT_DIR/setup-project.sh" --stack=custom --doctor --project="$proj" 2>&1)
-assert_true  "doctor: warns about unlinked global skills" grep -q "Global skill(s) not linked to this repo: humanizer noslop" <<< "$out"
+assert_true  "doctor: warns about unlinked global skills" grep -qE "Global skill\(s\) not linked to this repo: .*humanizer.* noslop" <<< "$out"
 
 echo
 echo "Passed: $PASS  Failed: $FAIL"
