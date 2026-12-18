@@ -395,17 +395,27 @@ sub symlink_in {
 }
 
 # Files a script sources: `FUNCTIONS=/dir` then `. $FUNCTIONS/x.sh` (or `source`, quoted or
-# braced). Returns (paths, undef) or (undef, error): a source line that doesn't resolve to a fixed
-# absolute path is an error, so nothing unpinned can run.
+# braced), and ee-migrate's `lib="${EE_MIGRATE_FUNCTIONS:-$HOME/…}"` then `source "$lib"`.
+# A `${X:-default}` resolves to its default: the relay's own environment is the Mac's, never the
+# container's, and it removes the overrides it knows (EE_MIGRATE_FUNCTIONS). A leading $HOME is
+# the Mac user's home. Returns (paths, undef) or (undef, error): a source line that doesn't resolve
+# to a fixed absolute path is an error, so nothing unpinned can run.
 sub sourced_files {
     my ($text) = @_;
     my (%vars, @files);
     for my $line (split /\n/, $text) {
-        if ($line =~ m{^\s*([A-Z_][A-Z0-9_]*)=("?)(/[^"\s;\$`]*)\2\s*(?:#.*)?$}) { $vars{$1} = $3; next; }
+        if ($line =~ /^\s*(?:local\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(\S+)\s*(?:#.*)?$/) {
+            my ($name, $value) = ($1, $2);
+            $value =~ s/^"(.*)"$/$1/;
+            $value =~ s/^\$\{[A-Za-z_][A-Za-z0-9_]*:-(.*)\}$/$1/;
+            $value =~ s{^\$\{?HOME\}?(?=/|$)}{$ENV{HOME}};
+            $vars{$name} = $value if $value =~ m{^/[^"\s;\$`]*$};
+            next;
+        }
         next unless $line =~ /^\s*(?:\.|source)\s+(\S+)/;
         my $arg = $1;
         $arg =~ s/^"(.*)"$/$1/;
-        $arg =~ s/\$\{?([A-Z_][A-Z0-9_]*)\}?/exists $vars{$1} ? $vars{$1} : "\0"/ge;
+        $arg =~ s/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/exists $vars{$1} ? $vars{$1} : "\0"/ge;
         return (undef, "can't tell which file this line sources: $line") if $arg =~ /[\0\$`]/ || $arg !~ m{^/};
         push @files, $arg;
     }
