@@ -223,7 +223,7 @@ while IFS="$US" read -r id label category npm_re asset_re markup_re attr_re; do
 done < <(catalog | awk -F'%%' -v us="$US" '{ print $1 us $2 us $3 us $4 us $5 us $6 us $7 }')
 
 # --- First-party code ---------------------------------------------------------------------------
-# Scripts and styles that aren't minified, vendored library files, build configs, or type stubs.
+# Scripts and styles that aren't minified, vendored library files, build configs, type stubs or tests.
 
 awk -v vendfile="$vendored" '
   BEGIN { while ((getline line < vendfile) > 0) vend[line] = 1 }
@@ -231,6 +231,9 @@ awk -v vendfile="$vendored" '
     path = $0
     if (path in vend) next
     n = split(path, p, "/"); base = tolower(p[n])
+    # Test code is not the site front end (it once read as 114 scripts "mainly in tests/js/").
+    for (i = 1; i < n; i++) if (p[i] ~ /^(tests?|__tests__|e2e)$/) next
+    if (base ~ /\.(test|spec)\.[a-z]+$/) next
     if (base ~ /\.min\.(js|css)$/ || base ~ /\.d\.ts$/ || base ~ /(^|[.-])config\.(js|cjs|mjs|ts)$/ \
         || base ~ /^(gulpfile|gruntfile|webpack\.mix)\./ || base ~ /-bundle\./ || base == "tsconfig.json") next
     dir = (n > 1) ? substr(path, 1, length(path) - length(p[n]) - 1) : "."
