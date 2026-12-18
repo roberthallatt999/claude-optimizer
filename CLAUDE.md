@@ -256,7 +256,7 @@ readable text such as `(brand green: not set)` rather than a fake value.
   protected pattern the stack had dropped (cpsp kept `Read(**/system/user/config/**)`); a refresh now
   removes rules written for the previous conf that neither the stack nor an edited conf still has. The EE
   and Coilpack stacks block `database.php`/`local.config.php` by name instead of the whole
-  `system/user/config/` folder. Tests: `test-allow-file.sh` (69).
+  `system/user/config/` folder. Tests: `test-allow-file.sh` (74).
 - **EE upgrades and production data through the DDEV relay (kit 2.4.0, relay v5)** — inside the dev
   container `ddev upgrade local|staging|prod` and `ddev sync prod` run the site's gitignored
   `.admin-scripts/upgrade.sh` / `sync.sh` on the Mac, with real DDEV and the developer's SSH; EE's

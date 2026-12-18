@@ -913,8 +913,10 @@ if [[ "$_al_flat" == *"$ALLOW_FILE"* || "$_al_flat" =~ ai-config\.[a-z]*[*?[] ||
     [[ $_al_in == 1 ]] && _al_check="$_al_raw"   # unterminated: judge the whole command
   fi
   _al_check="$(printf '%s' "$_al_check" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")"
+  # Output thrown away or merged (2>/dev/null, >/dev/null, 2>&1) writes nothing.
+  _al_check="$(printf '%s' "$_al_check" | sed -E 's#(^|[[:space:]])[0-9]?>{1,2}[[:space:]]*/dev/null([[:space:];&|]|$)#\1\2#g; s#(^|[[:space:]])[0-9]?>&[0-9]([[:space:];&|]|$)#\1\2#g')"
   _al_check="${_al_check//$'\n'/;}"
-  _al_read_re='^(cat|head|tail|less|more|wc|grep|egrep|fgrep|rg|diff|ls|stat|file|git[[:space:]]+(add|status|diff|log|show|commit|blame|ls-files))([[:space:]][^<>`$()]*)?$'
+  _al_read_re='^(cat|head|tail|less|more|wc|grep|egrep|fgrep|rg|diff|ls|stat|file|jq|echo|pwd|cd|git[[:space:]]+(add|status|diff|log|show|commit|blame|ls-files))([[:space:]][^<>`$()]*)?$'
   IFS=$'\037' read -ra _al_segs <<< "$(printf '%s' "$_al_check" | sed -E 's/[;&|]+/'$'\037''/g')"
   for _al_seg in ${_al_segs[@]+"${_al_segs[@]}"}; do
     _al_seg="${_al_seg#"${_al_seg%%[![:space:]]*}"}"; _al_seg="${_al_seg%"${_al_seg##*[![:space:]]}"}"

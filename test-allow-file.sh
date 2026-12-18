@@ -156,6 +156,11 @@ msg
 EOF
 echo x >> $AF")"
 check "unrelated command"                               allow "$(bash_d 'ls -la')"
+check "read with 2>/dev/null, echo and cd"              allow "$(bash_d "cd /tmp && cat $AF 2>/dev/null; echo ---; jq -r . x.json 2>&1")"
+check ">/dev/null then a real redirect"                 deny  "$(bash_d "cat /tmp/x 2>/dev/null > $AF")"
+check "echo > it"                                       deny  "$(bash_d "echo x > $AF")"
+check "jq output redirected onto it"                    deny  "$(bash_d "jq -r . x.json > $AF")"
+check "/dev/null-looking path isn't /dev/null"          deny  "$(bash_d "cat x > /dev/nullx $AF")"
 
 # --- --allowed-paths: how the list is read --------------------------------------
 M=$(tmp_dir)
