@@ -1,6 +1,6 @@
 # Server hardening: file modes, backups and deploy fixes on every CPS site
 
-- **Status:** draft for review (2026-12-18)
+- **Status:** approved design (2026-12-18), not yet planned
 - **Owner:** Robert Hallatt
 - **Applies to:** the same SSH sites as the push-env fleet spec (`2026-12-18-push-env-fleet-design.md`)
 - **Runs alongside:** the `infisical-onboard` skill. Each site gets both passes in one visit.
@@ -131,9 +131,9 @@ diabetes and intranet-backend need no `--no-verify`.
 3. cfk first (its `constants.php` branch exists and the audit findings are known), then each site as
    Robert works through it with `infisical-onboard`.
 
-## 7. Open decisions
+## 7. Decisions (approved 2026-12-18)
 
-| Decision | Proposed |
+| Decision | Choice |
 |---|---|
 | Audit as its own script or a `push-env.sh` mode | own script, installed by the same installer |
 | Foreign-named dumps | report after 30 days, don't auto-delete |
