@@ -355,6 +355,71 @@ check_all() {
   return 0
 }
 
+# --- Import (one time, per environment) ---
+
+import_target() {
+  local target="$1" source_file="$WORK_DIR/import.env" existing="$WORK_DIR/existing.env"
+  local problem clash names
+  if [ -z "$target" ]; then
+    echo "Usage: ./push-env.sh import local|staging|prod" >&2
+    exit 1
+  fi
+  choose_target "$target"
+  echo "$SITE_NAME: import $target ($TARGET_FILE) into Infisical '$ENV_SLUG' ${INFISICAL_FOLDER}"
+  if [ "$target" = local ]; then
+    if [ ! -f "$TARGET_FILE" ]; then
+      echo "  REFUSED: $TARGET_FILE doesn't exist."
+      exit 1
+    fi
+    cp "$TARGET_FILE" "$source_file"
+  elif ! ssh "$SSH_HOST" "cat $(printf '%q' "$TARGET_FILE")" > "$source_file"; then
+    echo "  REFUSED: couldn't read $TARGET_FILE on $SSH_HOST."
+    exit 1
+  fi
+  chmod 600 "$source_file"
+
+  problem="$(format_problem "$source_file")"
+  if [ -n "$problem" ]; then
+    echo "  REFUSED: $TARGET_FILE can't be imported: $problem."
+    exit 1
+  fi
+  export_from_infisical "$existing"
+  clash="$(comm -12 <(variable_names "$source_file") <(variable_names "$existing") | xargs)"
+  if [ -n "$clash" ]; then
+    echo "  REFUSED: Infisical '$ENV_SLUG' already has: $clash"
+    echo "  Nothing was imported. To import again, delete those names in Infisical first."
+    exit 1
+  fi
+  names="$(variable_names "$source_file" | xargs)"
+  echo "  $(echo "$names" | wc -w | tr -d ' ') variables: $names"
+  if ! confirm "$target" "Import these names from"; then
+    echo "  Cancelled. Nothing was imported."
+    exit 1
+  fi
+  # The CLI prints a table that includes values, so none of its output is shown.
+  if ! infisical secrets set --file="$source_file" --projectId="$PROJECT_ID" --env="$ENV_SLUG" \
+      --path="$INFISICAL_FOLDER" --silent >/dev/null 2>&1; then
+    echo "  ERROR: Infisical refused the import. Check the '$ENV_SLUG' environment in the UI." >&2
+    exit 1
+  fi
+  verify_import "$source_file"
+}
+
+# The import is done only when every name is in Infisical with the same value.
+verify_import() {
+  local source_file="$1" fresh="$WORK_DIR/fresh.env" missing differing
+  export_from_infisical "$fresh"
+  missing="$(comm -23 <(variable_names "$source_file") <(variable_names "$fresh") | xargs)"
+  differing="$(join <(line_checksums "$source_file") <(line_checksums "$fresh") | awk '$2 != $3 {print $1}' | xargs)"
+  if [ -n "$missing$differing" ]; then
+    [ -n "$missing" ] && echo "  NOT VERIFIED: missing in Infisical after the import: $missing"
+    [ -n "$differing" ] && echo "  NOT VERIFIED: value differs in Infisical: $differing" \
+      "(fix it in the UI, then run ./push-env.sh)"
+    exit 1
+  fi
+  echo "  Imported and verified: $(variable_names "$source_file" | wc -l | tr -d ' ') variables match."
+}
+
 # --- GitHub Actions secrets ---
 
 github_repo() {
@@ -456,5 +521,6 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 case "${1:-}" in
   "") check_all ;;
   github) push_github ;;
+  import) import_target "${2:-}" ;;
   *) push "$1" ;;
 esac

@@ -213,6 +213,47 @@ run github
 check "github sets both secrets" '[[ $rc -eq 0 && "$out" == *"Done: 2 secrets set"* ]]'
 check "github value arrives" '[[ "$(cat "$STUB_STATE/gh/SERVER_HOST")" == MARKER_host ]]'
 
+# ---- Script: import ----
+new_site
+printf 'A=MARKER_a\nB=MARKER_b\n' > "$site/local.env"
+answer n
+run import local
+check "declined import writes nothing" '[[ $rc -ne 0 && ! -f "$STUB_STATE/infisical/dev_.env" ]]'
+answer y
+run import local
+check "import local loads and verifies" '[[ $rc -eq 0 && "$out" == *"Imported and verified: 2"* ]]'
+check "CLI table never shown" '[[ "$out" != *"SECRET VALUE"* ]]'
+cp "$STUB_STATE/infisical/dev_.env" "$work/store-before"
+run import local
+check "import refuses a name Infisical has" '[[ $rc -ne 0 && "$out" == *"already has: A B"* ]]'
+check "refused import writes nothing" 'cmp -s "$work/store-before" "$STUB_STATE/infisical/dev_.env"'
+
+new_site
+printf 'P=MARKER_p\n' > "$server/prod/shared/site.env"
+answer prod
+run import prod
+check "import prod reads the server file" '[[ $rc -eq 0 && "$out" == *"Imported and verified: 1"* ]]'
+
+new_site
+printf 'A=MARKER_a\nB=MARKER_b\n' > "$site/local.env"
+answer y
+export STUB_INFISICAL_MANGLE=B
+run import local
+unset STUB_INFISICAL_MANGLE
+check "verify names a changed value" '[[ $rc -ne 0 && "$out" == *"value differs in Infisical: B"* ]]'
+
+new_site
+printf 'A=MARKER_a\n' > "$site/local.env"
+export STUB_INFISICAL_SET_FAILS=1
+run import local
+unset STUB_INFISICAL_SET_FAILS
+check "CLI failure reported without its output" '[[ $rc -ne 0 && "$out" == *"Infisical refused the import"* ]]'
+
+new_site
+printf '<?php\n' > "$site/local.env"
+run import local
+check "import refuses a PHP file" '[[ $rc -ne 0 && "$out" == *"PHP"* ]]'
+
 # ---- Last check: no value ever printed ----
 check "no output contains a value" '[[ "$all_output" != *MARKER* ]]'
 
