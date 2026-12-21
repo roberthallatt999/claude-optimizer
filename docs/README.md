@@ -43,7 +43,6 @@ New here? Read these three pages in order:
 | [Enclave](runbooks/enclave.md) | The same idea, using Eclipse Enclave |
 | [Claude Code sandbox](runbooks/claude-sandbox.md) | The lightest option: no Docker needed |
 | [Monthly safety check](runbooks/safety-checkup.md) | Ten minutes to confirm the protections still work |
-| [Infisical rollout](runbooks/infisical-rollout.md) | Which sites get their secrets from Infisical, and how far each has got |
 
 ## Reference
 
