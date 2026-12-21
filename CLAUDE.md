@@ -505,8 +505,9 @@ readable text such as `(brand green: not set)` rather than a fake value.
   init) and rewritten. Rules are anchored to where the stack keeps the file. EE rules follow
   the detected system folder (`{{EE_SYSTEM_DIR}}`, now found on every run; Coilpack's
   `ee/system/` is detected). A folder the app needs keeps its placeholder (`cache/*` plus
-  `!index.html`). Files a framework commits stay addable: Craft's and EE's `license.key`,
-  Bedrock's `config/application.php` and `web/wp-config.php`, Laravel's `storage/` and
+  `!index.html`). Craft's and EE's `license.key` stay ignored by the common `*.key` rule (many
+  sites keep it in `shared/` on the server; a site that commits it adds the `!` line itself).
+  Files a framework commits stay addable: Bedrock's `config/application.php` and `web/wp-config.php`, Laravel's `storage/` and
   `bootstrap/cache/` skeleton, Strapi's `database/migrations`, `tina/tina-lock.json`, CA
   bundles, `.env.test`, `.env.encrypted`. `.npmrc`/`.yarnrc` and the loose `*apikey*` /
   `*_token.*` globs were dropped, and `auth.json` is anchored to the root; the commit-time

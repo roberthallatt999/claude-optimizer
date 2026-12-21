@@ -86,7 +86,6 @@ keep "$ee" EE \
   ermin/user/addons/freeform/vendor/symfony/cache/Adapter/ArrayAdapter.php \
   ermin/user/addons/freeform_next/db.freeform_next.sql \
   ermin/user/addons/calendar/db.calendar.sql \
-  ermin/user/config/license.key \
   ermin/user/cache/index.html \
   ermin/ee/legacy/libraries/cacert.pem \
   themes/ee/cp/js/build/vendor/codemirror/codemirror.js \
@@ -96,6 +95,7 @@ keep "$ee" EE \
   .npmrc
 hide "$ee" EE \
   ermin/user/config/config.php \
+  ermin/user/config/license.key \
   ermin/user/cache/default_site/page.php \
   ermin/user/logs/error.log \
   ermin/ee/installer_7.5.28_6af39e5097486/updater/ExpressionEngine/Updater/Version_7_5_28.php \
@@ -290,16 +290,16 @@ hide "$sv" SvelteKit .svelte-kit/output/x.js build/index.js vite.config.ts.times
 echo -e "\n${CYAN}=== Craft licence and Coilpack's ee/system/ ===${NC}\n"
 # ============================================================================
 
-keep "$craft" Craft config/license.key storage/rebrand/logo/logo.svg
-hide "$craft" Craft storage/config-backups/project.yaml
+keep "$craft" Craft storage/rebrand/logo/logo.svg
+hide "$craft" Craft storage/config-backups/project.yaml config/license.key
 
 cpe=$(new_repo)
 mk "$cpe" ee/system/ee/ExpressionEngine/Core/Core.php
 echo '{"require":{"laravel/framework":"^11.0","expressionengine/coilpack":"^1.0"}}' > "$cpe/composer.json"
 deploy "$cpe"
 assert_true "Coilpack detected with EE in ee/system/" grep -q 'stack=coilpack' "$cpe/.claude/ai-config/version"
-keep "$cpe" Coilpack ee/system/user/config/license.key ee/system/user/addons/x/db.x.sql ee/system/user/cache/index.html
-hide "$cpe" Coilpack ee/system/user/config/config.php ee/system/user/cache/default_site/x.php
+keep "$cpe" Coilpack ee/system/user/addons/x/db.x.sql ee/system/user/cache/index.html
+hide "$cpe" Coilpack ee/system/user/config/config.php ee/system/user/cache/default_site/x.php ee/system/user/config/license.key
 
 # A folder with its own tracked .gitignore (Craft's storage/composer-backups/) handles itself
 cb=$(new_repo)
