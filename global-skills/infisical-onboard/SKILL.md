@@ -12,8 +12,9 @@ description: >-
 # Onboard a site to Infisical with push-env.sh
 
 Spec: claude-config-repo `docs/superpowers/specs/2026-12-18-push-env-fleet-design.md`.
-Tracker: claude-config-repo `docs/runbooks/infisical-rollout.md` — update the site's row after
-every step, so the work can stop and resume.
+Progress lives in the site's own repo: after every step, add a line to its `.okf/log.md`
+(`infisical-onboard: step <N> done`, plus anything odd found on the server). To resume, read the
+last such line. Nothing about one site goes in claude-config-repo.
 
 ## Rules
 
@@ -43,12 +44,11 @@ every step, so the work can stop and resume.
 ## The SSH deploy key
 
 Never paste `SSH_PRIVATE_KEY` into the Infisical web form: it joins the key's lines, and the deploy
-then fails at "Upload deployment archive" with `ssh.ParsePrivateKey: ssh: no key found` (cpsp,
-2026-12-18: three failed deploys before this). Hand Robert these, run in the repo.
+then fails at "Upload deployment archive" with `ssh.ParsePrivateKey: ssh: no key found`. Hand Robert these, run in the repo.
 
 **First choice: the key that deploys today.** Take it from the old YAML file the uploader read.
-Its path is `SECRETS_FILE` in `.github/deploy-scripts/manage-secrets.sh` (repo root on cpsp,
-`.github/deploy-scripts/` on cyntc); the uploader read the key at `.ssh.private_key` and the
+Its path is `SECRETS_FILE` in `.github/deploy-scripts/manage-secrets.sh` (the repo root on some
+sites, `.github/deploy-scripts/` on others); the uploader read the key at `.ssh.private_key` and the
 server values under `.deployment.production` (check the script: `git show` it if already removed).
 `mktemp` makes a mode-600 file, removed at the end:
 
@@ -57,7 +57,7 @@ server values under `.deployment.production` (check the script: `git show` it if
 **Fallback, when the old file has no key:** match `ssh <host> 'ssh-keygen -lf ~/.ssh/authorized_keys'`
 against `for f in ~/.ssh/*.pub; do ssh-keygen -lf "$f"; done`, then
 `infisical secrets set SSH_PRIVATE_KEY=@$HOME/.ssh/<deploy-key> --env=prod --path=/github-actions`.
-Fingerprint matching picked the wrong key on cyntc (2026-12-18): a key in `authorized_keys` of the
+Fingerprint matching can pick the wrong key: a key in `authorized_keys` of the
 ssh alias's login isn't necessarily one `SERVER_USER` accepts.
 
 **Check** it reads as a key (several lines and a fingerprint, nothing secret printed):
