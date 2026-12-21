@@ -10,8 +10,8 @@
 /storage/config-backups/
 *.craftbackup
 
-# Craft reads its licence from config/license.key (the common rules ignore *.key)
-!/config/license.key
+# config/license.key stays ignored (common *.key rule): many sites keep it in shared/ on the
+# server. A site that commits it adds !/config/license.key after this section.
 
 # =============================================================================
 # Craft CMS Storage — Runtime & Logs (may contain sensitive request data)

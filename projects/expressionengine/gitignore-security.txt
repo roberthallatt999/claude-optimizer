@@ -17,8 +17,8 @@
 ?secret /system/expressionengine/config/database.php
 .env.php
 ee.env
-# EE's licence file (signed, not a credential; the common rules ignore *.key)
-!/{{EE_SYSTEM_DIR}}/user/config/license.key
+# EE's licence file stays ignored (common *.key rule): many sites keep it in shared/ on the
+# server. A site that commits it adds !/<system dir>/user/config/license.key after this section.
 
 # =============================================================================
 # ExpressionEngine Cache (contents only: EE needs the folder itself)
