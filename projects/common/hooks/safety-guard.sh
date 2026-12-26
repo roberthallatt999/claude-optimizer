@@ -85,6 +85,9 @@ HANDOFF=" If this step is still needed, don't route around the block with anothe
 decide() {
   local reason="$2"
   [[ "$1" == deny && "$reason" != *"own terminal"* ]] && reason="$reason$HANDOFF"
+  # Claude Code ignores a reply that isn't valid JSON, so a control character (a file name can
+  # hold one) would turn a deny into an allow.
+  reason="$(printf '%s' "$reason" | LC_ALL=C tr '\000-\037\177' ' ')"
   reason="${reason//\\/\\\\}"
   reason="${reason//\"/\\\"}"
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"%s"}}\n' "$1" "$reason"
@@ -368,6 +371,11 @@ SECRET_PLACEHOLDER_RE='example|sample|placeholder|dummy|changeme|change[-_]me|yo
 # Largest file the guard will scan. Past this it denies rather than waving the file
 # through unchecked — an unscanned file is an unknown file.
 SCAN_MAX_BYTES="${AI_CONFIG_SCAN_MAX_BYTES:-20971520}"
+
+# Most files, and most bytes in total, one command may read. Past either it is denied, never
+# partly checked. Both keep the hook inside its 10-second timeout (about 25ms a file).
+SCAN_MAX_FILES=50
+SCAN_MAX_TOTAL_BYTES=$((SCAN_MAX_BYTES * 5))
 
 SCAN_TAIL="Reading it would put the credential into the transcript. Redact the file, or quote only the lines you need after checking them yourself."
 SCAN_BIG_TAIL="Read a bounded, checked excerpt instead (for a log: the specific timestamp range you need)."
@@ -1131,7 +1139,7 @@ fi
 # --- Secrets inside files the command would read ----------------------------
 # The checks above match on the path. This one opens the file. Tokens come from the
 # original command, not the lowercased copy, so paths survive on a case-sensitive
-# filesystem. Capped at a handful of files to keep the hook well inside its timeout.
+# filesystem. Every file is scanned; a command naming too many to check is denied.
 if m "$READ_VERBS"; then
   # `cd dir; cat x` reads dir/x. A relative name is scanned as written and under every
   # directory the command cds into (fail closed: which one applies depends on order).
@@ -1145,7 +1153,7 @@ if m "$READ_VERBS"; then
     CD_DIRS+=("$_cur")
     _rest="${_rest#*"${BASH_REMATCH[0]}"}"
   done
-  scanned=0
+  scanned=0 scanned_bytes=0 seen_files=$'\n'
   while IFS= read -r tok; do
     [[ -n "$tok" ]] || continue
     [[ "$STAGE_ONLY_TOKS" == *" $(lower "$tok") "* ]] && continue
@@ -1155,15 +1163,20 @@ if m "$READ_VERBS"; then
       for _d in ${CD_DIRS[@]+"${CD_DIRS[@]}"}; do _cands+=("$_d/$tok"); done
     fi
     for _f in "${_cands[@]}"; do
-      [[ -f "$_f" ]] || continue
+      [[ -f "$_f" && "$seen_files" != *$'\n'"$_f"$'\n'* ]] || continue
+      seen_files+="$_f"$'\n'
+      scanned=$((scanned + 1))
+      _size=$(wc -c < "$_f" 2>/dev/null | tr -d '[:space:]')
+      scanned_bytes=$((scanned_bytes + ${_size:-0}))
+      if [[ $scanned -gt $SCAN_MAX_FILES || $scanned_bytes -gt $SCAN_MAX_TOTAL_BYTES ]]; then
+        decide deny "Blocked by ai-config safety guard: this command names more files than can be checked for credentials at once (limit: $SCAN_MAX_FILES files, $SCAN_MAX_TOTAL_BYTES bytes in total). Splitting it into smaller commands is fine: each file is then checked."
+      fi
       scan_msg="$(secret_scan "$_f")"
       case $? in
         0) decide deny "Blocked by ai-config safety guard: '${_f}' contains ${scan_msg}. $SCAN_TAIL" ;;
         2) decide deny "Blocked by ai-config safety guard: '${_f}' ${scan_msg}. $SCAN_BIG_TAIL" ;;
       esac
-      scanned=$((scanned + 1))
     done
-    [[ $scanned -ge 5 ]] && break
   done <<EOF
 $(printf '%s' "$cmd" | tr -c 'A-Za-z0-9._/~*@+:%-' '\n')
 EOF

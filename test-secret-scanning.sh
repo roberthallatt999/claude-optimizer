@@ -333,6 +333,51 @@ assert_eq "Read of a dump is still denied" "deny" "$(decision Read "$(read_of ba
 rm -rf "$WORK/.claude" "$WORK/backups"
 
 # ============================================================================
+echo -e "\n${CYAN}=== Every file in a command is scanned ===${NC}\n"
+# ============================================================================
+
+mkdir -p "$WORK/many"
+MANY=""
+for _i in $(seq 1 60); do
+  echo "line $_i" > "$WORK/many/f$_i.txt"
+  MANY="$MANY many/f$_i.txt"
+done
+FIVE="many/f1.txt many/f2.txt many/f3.txt many/f4.txt many/f5.txt"
+SAME="$(printf 'many/f1.txt %.0s' $(seq 1 60))"
+
+assert_eq "a secret in the sixth file is denied" "deny" "$(decision Bash "$(bash_of "cat $FIVE storage/logs/laravel.log")")"
+assert_eq "six clean files are readable" "allow" "$(decision Bash "$(bash_of "cat $FIVE many/f6.txt")")"
+assert_eq "too many files to check is denied" "deny" "$(decision Bash "$(bash_of "cat $MANY")")"
+assert_eq "one file named many times counts once" "allow" "$(decision Bash "$(bash_of "cat $SAME")")"
+assert_eq "files too large in total are denied" "deny" \
+  "$(AI_CONFIG_SCAN_MAX_BYTES=8 decision Bash "$(bash_of "cat $FIVE many/f6.txt many/f7.txt")")"
+rm -rf "$WORK/many"
+
+# ============================================================================
+echo -e "\n${CYAN}=== The reply is valid JSON whatever the file is called ===${NC}\n"
+# ============================================================================
+
+# Claude Code ignores a reply it can't parse, which would turn a deny into an allow. jq
+# accepts raw control characters in a string and JSON.parse doesn't, so parse strictly.
+strict_decision() {
+  printf '{"tool_name":"%s","tool_input":%s}' "$1" "$2" \
+    | (cd "$WORK" && CLAUDE_PROJECT_DIR="$WORK" bash "$GUARD" 2>/dev/null) \
+    | python3 -c '
+import json, sys
+try:
+    print(json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))["hookSpecificOutput"]["permissionDecision"])
+except ValueError:
+    print("unparseable")'
+}
+for _n in 1 8 9 10 12 13 27 31 127; do
+  _name="$(printf "x\\$(printf '%03o' "$_n")y")"
+  cp "$WORK/storage/logs/laravel.log" "$WORK/$_name.log"
+  _in="$(jq -n --arg p "$_name.log" '{file_path:$p}')"
+  assert_eq "control character $_n in a file name still denies" "deny" "$(strict_decision Read "$_in")"
+  rm -f "${WORK:?}/$_name.log"
+done
+
+# ============================================================================
 echo -e "\n${CYAN}=== Ordinary work is unaffected ===${NC}\n"
 # ============================================================================
 
