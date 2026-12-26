@@ -371,9 +371,13 @@ SECRET_PLACEHOLDER_RE='example|sample|placeholder|dummy|changeme|change[-_]me|yo
 # Largest file the guard will scan. Past this it denies rather than waving the file
 # through unchecked — an unscanned file is an unknown file.
 SCAN_MAX_BYTES="${AI_CONFIG_SCAN_MAX_BYTES:-20971520}"
+# Anything but a plain number (20M, abc) would break the comparisons below and let files through.
+[[ "$SCAN_MAX_BYTES" =~ ^[1-9][0-9]{0,11}$ ]] || SCAN_MAX_BYTES=20971520
 
-# Most files, and most bytes in total, one command may read. Past either it is denied, never
-# partly checked. Both keep the hook inside its 10-second timeout (about 25ms a file).
+# What one command may read: files named (wildcards expanded), files holding a word that needs
+# the full scan (about 25ms each), and bytes in total. Past any of them it is denied, never
+# partly checked. They keep the hook inside its 10-second timeout.
+SCAN_MAX_NAMED=2000
 SCAN_MAX_FILES=50
 SCAN_MAX_TOTAL_BYTES=$((SCAN_MAX_BYTES * 5))
 
@@ -441,6 +445,100 @@ secret_scan() {
   [[ -n "$lines" ]] || return 1
   printf 'credential-shaped content (line %s)' "$lines"
   return 0
+}
+
+# shell_words — the words of the command on stdin, one per line, quotes and backslashes removed
+# the way the shell does, so "my dir/app.log" stays one word. Each is prefixed with G when it
+# holds an unquoted wildcard or brace, which the shell expands, else with L.
+shell_words() {
+  LC_ALL=C awk '
+    function flush() { if (w != "") print (g ? "G" : "L") w; w = ""; g = 0 }
+    {
+      n = length($0)
+      for (i = 1; i <= n; i++) {
+        c = substr($0, i, 1)
+        if (q == "\047") { if (c == q) q = ""; else w = w c }
+        else if (c == "\\") { i++; w = w substr($0, i, 1) }
+        else if (q == "\"") { if (c == q) q = ""; else w = w c }
+        else if (c == "\047" || c == "\"") q = c
+        else if (c ~ /[ \t;&|()<>`]/) flush()
+        else { if (c ~ /[*?{[]/) g = 1; w = w c }
+      }
+      flush()
+    }'
+}
+
+# drop_heredocs — the command on stdin without its heredoc bodies, whose wildcards the shell
+# never expands. A body stays when its end line is missing or the << is inside quotes.
+drop_heredocs() {
+  LC_ALL=C awk '
+    { line[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        print line[i]
+        if (!match(line[i], /<<-?[ \t]*["\047]?[A-Za-z_][A-Za-z0-9_]*/)) continue
+        pre = substr(line[i], 1, RSTART - 1); tag = substr(line[i], RSTART, RLENGTH)
+        sub(/"\$\(/, "", pre)   # -m "$(cat <<EOF: the << is inside the substitution, not quoted
+        if (gsub(/"/, "", pre) % 2 || gsub(/\047/, "", pre) % 2) continue
+        if (pre ~ /<$/ || pre ~ /(^|[ \t;&|()])#/) continue   # a <<< string, or a comment
+        dash = (tag ~ /^<<-/); quoted = (tag ~ /["\047]/)
+        # The whole end word must have matched: <<EOF-1 ends at EOF-1, not at EOF.
+        rest = substr(line[i], RSTART + RLENGTH)
+        if (quoted) { if (rest !~ /^["\047]/) continue; rest = substr(rest, 2) }
+        if (rest !~ /^([ \t;&|<>()]|$)/) continue
+        sub(/^<<-?[ \t]*["\047]?/, "", tag)
+        live = 0
+        for (j = i + 1; j <= NR; j++) {
+          t = line[j]
+          if (dash) sub(/^\t+/, "", t)
+          if (t == tag) break
+          if (!quoted && t ~ /\$\(|`/) live = 1
+        }
+        if (j > NR) continue
+        # An unquoted heredoc still runs $(…) and backticks, so that body stays. It is printed
+        # here, so a << inside it is never taken for another heredoc.
+        if (live) for (k = i + 1; k < j; k++) print line[k]
+        i = j
+      }
+    }'
+}
+
+# expand_braces <word> — {a,b} as the shell expands it. A {1..9} range becomes *, which
+# matches at least as much. Gives up (status 1) past 256 words.
+expand_braces() {
+  local todo=("$1") w alt pre post list made=0
+  local range='^(.*)\{[A-Za-z0-9-]+\.\.[A-Za-z0-9.-]+\}(.*)$' group='^(.*)\{([^{}]*,[^{}]*)\}(.*)$'
+  while [[ ${#todo[@]} -gt 0 ]]; do
+    w="${todo[${#todo[@]}-1]}"
+    unset "todo[${#todo[@]}-1]"
+    if [[ "$w" =~ $range ]]; then
+      todo+=("${BASH_REMATCH[1]}*${BASH_REMATCH[2]}")
+    elif [[ "$w" =~ $group ]]; then
+      pre="${BASH_REMATCH[1]}" list="${BASH_REMATCH[2]}," post="${BASH_REMATCH[3]}"
+      while [[ -n "$list" ]]; do
+        alt="${list%%,*}" list="${list#*,}"
+        todo+=("$pre$alt$post")
+      done
+    else
+      printf '%s\n' "$w"
+    fi
+    made=$((made + 1))
+    [[ $made -le 256 && ${#todo[@]} -le 256 ]] || return 1
+  done
+}
+
+# expand_glob <word> — the paths a wildcard reaches. zsh follows ** into subfolders and bash
+# doesn't by default, so ** is always followed.
+expand_glob() {
+  local w="$1" base pat
+  if [[ "$w" == *'**'* ]]; then
+    base="${w%%[*?[]*}"
+    case "$base" in */*) base="${base%/*}/" ;; *) base="./"; w="./$w" ;; esac
+    pat="${w//\*\*\//*}"
+    find "$base" -type f -path "$pat" 2>/dev/null | head -n $((SCAN_MAX_NAMED + 1))
+  else
+    compgen -G "$w" 2>/dev/null | head -n $((SCAN_MAX_NAMED + 1))
+  fi
 }
 
 # content_secret_hits — count credential-shaped lines in text on stdin.
@@ -939,7 +1037,7 @@ fi
 
 # Start of a command segment (including inside quotes, e.g. bash -c "git push"),
 # allowing env assignments and wrappers (sudo, xargs…).
-S='(^|[;&|({`"'"'"']|\$\()[[:space:]]*(([a-z_][a-z0-9_]*=("[^"]*"|'"'[^']*'"'|[^[:space:]]*)|sudo|command|exec|time|nohup|xargs)[[:space:]]+)*'
+S='(^|[;&|({`"'"'"']|\$\()[[:space:]]*(([a-z_][a-z0-9_]*=("[^"]*"|'"'[^']*'"'|[^[:space:]]*)|sudo|command|exec|time|nohup|xargs|do|then|else|elif|if|while|until|!)[[:space:]]+)*'
 # `git` plus any global options before the subcommand (git -C dir push).
 # Package runners that fetch and run a CLI (npx -y wrangler@4 …), and the noslop skill's Cloudflare
 # helper, which hands wrangler its token: a deploy through either must still be seen as a deploy.
@@ -1153,33 +1251,83 @@ if m "$READ_VERBS"; then
     CD_DIRS+=("$_cur")
     _rest="${_rest#*"${BASH_REMATCH[0]}"}"
   done
-  scanned=0 scanned_bytes=0 seen_files=$'\n'
+  too_many() {
+    decide deny "Blocked by ai-config safety guard: this command names more files than can be checked for credentials at once. Splitting it into smaller commands, or a narrower wildcard, is fine: each file is then checked."
+  }
+  SCAN_LIST=() seen_files=$'\n'
+  add_scan_file() {
+    [[ -f "$1" && "$seen_files" != *$'\n'"$1"$'\n'* ]] || return 0
+    seen_files+="$1"$'\n'
+    SCAN_LIST+=("$1")
+    [[ ${#SCAN_LIST[@]} -le $SCAN_MAX_NAMED ]] || too_many
+  }
+  # Each word below starts with G (the shell expands its wildcards) or L (a literal name).
+  # A shell given a string or a heredoc (bash -c "cat *.log") expands what is inside it too.
+  _glob_src="$(printf '%s\n' "$cmd" | drop_heredocs)"
+  _inner="" _inner_re='(^|[^a-z0-9_.-])(bash|sh|zsh|dash|ksh|eval)([^a-z0-9_.-]|$)'
+  if [[ "$(lower "$_glob_src")" =~ $_inner_re ]]; then
+    _inner="$cmd"
+  elif [[ "$_glob_src" == *'"'*'$('* || "$_glob_src" == *'"'*'`'* ]]; then
+    _inner="$_glob_src"   # "$(cat *.log)" expands inside its double quotes
+  fi
   while IFS= read -r tok; do
+    _kind="${tok:0:1}" tok="${tok:1}"
     [[ -n "$tok" ]] || continue
     [[ "$STAGE_ONLY_TOKS" == *" $(lower "$tok") "* ]] && continue
     excluded_only "$tok" "$cmd" && continue
-    _cands=("$tok")
-    if [[ "$tok" != /* ]]; then
-      for _d in ${CD_DIRS[@]+"${CD_DIRS[@]}"}; do _cands+=("$_d/$tok"); done
-    fi
-    for _f in "${_cands[@]}"; do
-      [[ -f "$_f" && "$seen_files" != *$'\n'"$_f"$'\n'* ]] || continue
-      seen_files+="$_f"$'\n'
-      scanned=$((scanned + 1))
-      _size=$(wc -c < "$_f" 2>/dev/null | tr -d '[:space:]')
-      scanned_bytes=$((scanned_bytes + ${_size:-0}))
-      if [[ $scanned -gt $SCAN_MAX_FILES || $scanned_bytes -gt $SCAN_MAX_TOTAL_BYTES ]]; then
-        decide deny "Blocked by ai-config safety guard: this command names more files than can be checked for credentials at once (limit: $SCAN_MAX_FILES files, $SCAN_MAX_TOTAL_BYTES bytes in total). Splitting it into smaller commands is fine: each file is then checked."
+    tok="${tok//\$\{HOME\}/$HOME}"
+    tok="${tok//\$HOME/$HOME}"
+    # shellcheck disable=SC2088  # a literal ~ from the command text, expanded here
+    case "$tok" in "~"|"~/"*) tok="$HOME${tok#\~}" ;; esac
+    _words="$tok"
+    if [[ "$_kind" == G && "$tok" == *"{"*"}"* ]]; then _words="$tok"$'\n'"$(expand_braces "$tok")" || too_many; fi
+    while IFS= read -r _w; do
+      _cands=("$_w")
+      if [[ "$_w" != /* ]]; then
+        for _d in ${CD_DIRS[@]+"${CD_DIRS[@]}"}; do _cands+=("$_d/$_w"); done
       fi
-      scan_msg="$(secret_scan "$_f")"
-      case $? in
-        0) decide deny "Blocked by ai-config safety guard: '${_f}' contains ${scan_msg}. $SCAN_TAIL" ;;
-        2) decide deny "Blocked by ai-config safety guard: '${_f}' ${scan_msg}. $SCAN_BIG_TAIL" ;;
-      esac
-    done
+      for _f in "${_cands[@]}"; do
+        add_scan_file "$_f"
+        [[ "$_kind" == G && "$_f" == *[*?[]* ]] || continue
+        while IFS= read -r _g; do add_scan_file "$_g"; done <<< "$(expand_glob "$_f")"
+      done
+    done <<< "$_words"
   done <<EOF
-$(printf '%s' "$cmd" | tr -c 'A-Za-z0-9._/~*@+:%-' '\n')
+$({ printf '%s\n' "$cmd" | tr -c 'A-Za-z0-9._/~*@+:%-' '\n' | sed 's/^/L/'
+    printf '%s\n' "$_glob_src" | shell_words
+    [[ -z "$_inner" ]] || printf '%s\n' "$_inner" | tr ' \t;&|()<>`="'"'" '\n' | sed 's/^/G/'
+  } | LC_ALL=C awk 'length($0) > 1 && !seen[$0]++')
 EOF
+
+  if [[ ${#SCAN_LIST[@]} -gt 0 ]]; then
+    # One pass over all the files picks out those with a word worth the full scan, so a
+    # wildcard over a source folder stays quick. If that pass fails, every file gets the scan.
+    _paths=()
+    for _f in "${SCAN_LIST[@]}"; do
+      [[ -r "$_f" ]] || continue
+      case "$_f" in /*|./*) _paths+=("$_f") ;; *) _paths+=("./$_f") ;; esac
+    done
+    if [[ ${#_paths[@]} -gt 0 ]]; then
+      _total=$(wc -c "${_paths[@]}" 2>/dev/null | tail -1 | awk '{print $1}')
+      [[ "$_total" =~ ^[0-9]+$ && "$_total" -le "$SCAN_MAX_TOTAL_BYTES" ]] || too_many
+      _hot="$(SECRET_ANCHORS_RE="$SECRET_ANCHORS_RE" LC_ALL=C awk '
+        BEGIN { re = ENVIRON["SECRET_ANCHORS_RE"] }
+        FILENAME != last { last = FILENAME; hit = 0 }
+        !hit && tolower($0) ~ re { print FILENAME; hit = 1 }' "${_paths[@]}" 2>/dev/null)" \
+        || _hot="$(printf '%s\n' "${_paths[@]}")"
+      scanned=0
+      while IFS= read -r _f; do
+        [[ -n "$_f" ]] || continue
+        scanned=$((scanned + 1))
+        [[ $scanned -le $SCAN_MAX_FILES ]] || too_many
+        scan_msg="$(secret_scan "$_f")"
+        case $? in
+          0) decide deny "Blocked by ai-config safety guard: '${_f#./}' contains ${scan_msg}. $SCAN_TAIL" ;;
+          2) decide deny "Blocked by ai-config safety guard: '${_f#./}' ${scan_msg}. $SCAN_BIG_TAIL" ;;
+        esac
+      done <<< "$_hot"
+    fi
+  fi
 fi
 
 # --- Commands that print a credential ----------------------------------------

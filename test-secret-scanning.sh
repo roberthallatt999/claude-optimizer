@@ -339,7 +339,7 @@ echo -e "\n${CYAN}=== Every file in a command is scanned ===${NC}\n"
 mkdir -p "$WORK/many"
 MANY=""
 for _i in $(seq 1 60); do
-  echo "line $_i" > "$WORK/many/f$_i.txt"
+  echo "see https://site.test/$_i" > "$WORK/many/f$_i.txt"
   MANY="$MANY many/f$_i.txt"
 done
 FIVE="many/f1.txt many/f2.txt many/f3.txt many/f4.txt many/f5.txt"
@@ -351,7 +351,49 @@ assert_eq "too many files to check is denied" "deny" "$(decision Bash "$(bash_of
 assert_eq "one file named many times counts once" "allow" "$(decision Bash "$(bash_of "cat $SAME")")"
 assert_eq "files too large in total are denied" "deny" \
   "$(AI_CONFIG_SCAN_MAX_BYTES=8 decision Bash "$(bash_of "cat $FIVE many/f6.txt many/f7.txt")")"
-rm -rf "$WORK/many"
+
+# A limit that isn't a plain number must not switch the guard off.
+for _v in 20M 0 abc 08 99999999999999999999; do
+  assert_eq "size limit '$_v' still denies a dirty file" "deny" \
+    "$(AI_CONFIG_SCAN_MAX_BYTES="$_v" decision Read "$(read_of storage/logs/laravel.log)")"
+done
+
+# The shell expands these, so the guard has to look at the files they reach.
+mkdir -p "$WORK/home" "$WORK/deep/a/b" "$WORK/with space" "$WORK/clean"
+for _d in home deep/a/b "with space"; do cp "$WORK/storage/logs/laravel.log" "$WORK/$_d/app.log"; done
+for _i in $(seq 1 120); do echo "const n = $_i" > "$WORK/clean/f$_i.js"; done
+for _c in 'cat storage/logs/*.log' 'cat storage/logs/larave?.log' 'cat storage/logs/[l]aravel.log' \
+          'cat storage/logs/{clean,laravel}.log' 'cat storage/{logs,x}/lar{a,b}vel.log' \
+          'cd storage/logs && cat *.log' 'cat "storage/logs/"*.log' "bash -c 'cat storage/logs/*.log'" \
+          'cat deep/**/*.log' 'cat "with space/app.log"' 'cat with\ space/app.log' \
+          'for f in storage/logs/*.log; do cat "$f"; done' \
+          'if true; then cat storage/logs/laravel.log; fi'; do
+  assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+for _c in 'cat ~/app.log' 'cat ~/*.log' 'cat $HOME/app.log' 'cat "${HOME}/app.log"'; do
+  assert_eq "denied: $_c" "deny" "$(HOME="$WORK/home" decision Bash "$(bash_of "$_c")")"
+done
+for _c in 'cat storage/logs/cl*.log' 'grep -n const clean/*.js' "grep 'a.*b' clean/f1.js" 'cat nothing/*.log'; do
+  assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
+done
+# Quoted text and heredoc bodies aren't expanded by the shell: a * there is prose or code.
+cp "$WORK/storage/logs/laravel.log" "$WORK/dirty.log"
+for _c in 'git commit -m "read * and **/ globs; cat them"' "python3 -c 'print(2 * 3)'" 'echo "* item" | cat' \
+          $'git commit -q -F - <<\'EOF\'\nfix: don\'t read ** or *\n\n- cat * now works\nEOF' \
+          $'git commit -m "$(cat <<\'EOF\'\nfix: don\'t read ** or *\nEOF\n)"' \
+          $'python3 - <<\'EOF\'\nprint(2 * 3)\nEOF'; do
+  assert_eq "allowed: ${_c%%$'\n'*}" "allow" "$(decision Bash "$(bash_of "$_c")")"
+done
+for _c in 'echo "*"; cat *' $'bash <<\'EOF\'\ncat *.log\nEOF' $'cat <<\'EOF\'\nhi\nEOF\ncat *.log' \
+          $'echo "<<EOF"\ncat *.log\nEOF' 'zsh -c "cat *.log"' 'echo "$(cat *.log)"' \
+          $'cat <<<EOF\ncat *.log\nEOF' $'true # <<EOF\ncat *.log\nEOF' \
+          $'cat <<EOF\n$(cat *.log)\nEOF' $'cat <<EOF\n`cat *.log`\nEOF' \
+          $'cat /dev/null; bash<<\'EOF\'\ncat *.log\nEOF' 'env bash -c "cat *.log"' \
+          $'cat <<A\n$(true)\nx <<B\nA\ncat *.log\nB' $'cat <<EOF-1\nhi\nEOF-1\ncat *.log\nEOF'; do
+  assert_eq "denied: ${_c//$'\n'/ / }" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+rm -f "$WORK/dirty.log"
+rm -rf "$WORK/many" "$WORK/home" "$WORK/deep" "$WORK/with space" "$WORK/clean"
 
 # ============================================================================
 echo -e "\n${CYAN}=== The reply is valid JSON whatever the file is called ===${NC}\n"
