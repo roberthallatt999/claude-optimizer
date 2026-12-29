@@ -339,7 +339,7 @@ echo -e "\n${CYAN}=== Every file in a command is scanned ===${NC}\n"
 mkdir -p "$WORK/many"
 MANY=""
 for _i in $(seq 1 60); do
-  echo "see https://site.test/$_i" > "$WORK/many/f$_i.txt"
+  echo "the token count is $_i" > "$WORK/many/f$_i.txt"
   MANY="$MANY many/f$_i.txt"
 done
 FIVE="many/f1.txt many/f2.txt many/f3.txt many/f4.txt many/f5.txt"
@@ -438,6 +438,50 @@ for _n in 1 8 9 10 12 13 27 31 127; do
   assert_eq "control character $_n in a file name still denies" "deny" "$(strict_decision Read "$_in")"
   rm -f "${WORK:?}/$_name.log"
 done
+
+# ============================================================================
+echo -e "\n${CYAN}=== A file with too many candidate lines is denied, not half checked ===${NC}\n"
+# ============================================================================
+
+{ for _i in $(seq 1 2100); do echo "token row $_i"; done; echo "key $LIVE_AWS_KEY"; } > "$WORK/long.txt"
+assert_eq "a key after 2,000 candidate lines is denied (Read)" "deny" "$(decision Read "$(read_of long.txt)")"
+assert_eq "a key after 2,000 candidate lines is denied (cat)" "deny" "$(decision Bash "$(bash_of 'cat long.txt')")"
+assert_true "the reason says the file wasn't fully checked" grep -q "2000" <<< "$(reason Read "$(read_of long.txt)")"
+for _i in $(seq 1 1990); do echo "token row $_i"; done > "$WORK/long.txt"
+assert_eq "a clean file under the limit is readable" "allow" "$(decision Read "$(read_of long.txt)")"
+# A lockfile has a URL on thousands of lines; only a URL with a login in it is a candidate.
+for _i in $(seq 1 2500); do echo "  \"resolved\": \"https://registry.npmjs.org/a/-/a-$_i.tgz\","; done > "$WORK/long.txt"
+assert_eq "a long lockfile is still readable" "allow" "$(decision Read "$(read_of long.txt)")"
+rm -f "$WORK/long.txt"
+# Its own patterns must not look like a credential, or the hook couldn't be read or committed.
+cp "$GUARD" "$WORK/guard-copy.sh"
+assert_eq "the guard's own source is readable" "allow" "$(decision Read "$(read_of guard-copy.sh)")"
+rm -f "$WORK/guard-copy.sh"
+
+# ============================================================================
+echo -e "\n${CYAN}=== Names that are excluded or only written about aren't reads ===${NC}\n"
+# ============================================================================
+
+mkdir -p "$WORK/.claude/hooks"; printf '.git/\n' > "$WORK/.claude/hooks/protected-paths.conf"
+for _c in 'find . -name x -not -path "./.git/*"' "find . -type f ! -path './.git/*' -name x" \
+          'find . -name x -not -path ./.git/\* | head -5' 'find . \! -path "./.git/*"  -not  -path "*/.git/*"'; do
+  assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
+done
+for _c in 'find . -path "./.git/*" | xargs cat' 'find . -not -path "./.git/*"; cat ./.git/*' \
+          'find . ! -not -path "./.git/*" | xargs cat' 'find . -name x; cat -not -path "./.git/*"'; do
+  assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+for _c in 'find . ! \( -not -path "./.git/*" \) -exec cat {} +' \
+          'find . -not -path "./.git/*" -o -path "./.git/*" -exec cat {} +'; do
+  assert_eq "still asks: $_c" "ask" "$(decision Bash "$(bash_of "$_c")")"
+done
+rm -rf "$WORK/.claude"
+
+# The .env exists and holds a credential: naming it in an ignore file still doesn't read it.
+echo "AWS_KEY=$LIVE_AWS_KEY" > "$WORK/.env"; echo "node_modules" > "$WORK/.gitignore"
+assert_eq "adding an existing .env to .gitignore" "allow" "$(decision Bash "$(bash_of 'grep -qxF .env .gitignore || echo .env >> .gitignore')")"
+assert_eq "reading it beside .gitignore" "deny" "$(decision Bash "$(bash_of 'cat .env .gitignore')")"
+rm -f "$WORK/.env" "$WORK/.gitignore"
 
 # ============================================================================
 echo -e "\n${CYAN}=== Ordinary work is unaffected ===${NC}\n"

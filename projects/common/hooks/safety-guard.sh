@@ -59,7 +59,10 @@ fi
 # $1 is a dotted path; a `name[]` segment iterates an array (one value per line).
 json_field() {
   if command -v jq >/dev/null 2>&1; then
-    printf '%s' "$input" | jq -r "$1 // empty" 2>/dev/null
+    # The "?"s keep one odd element (a string among objects) from ending the whole list.
+    local expr="${1//\[\]/[]?}"
+    [[ "$expr" == *'?' ]] || expr="$expr?"
+    printf '%s' "$input" | jq -r "$expr // empty" 2>/dev/null
   elif command -v python3 >/dev/null 2>&1; then
     printf '%s' "$input" | python3 -c '
 import json, sys
@@ -77,6 +80,52 @@ for k in sys.argv[1].lstrip(".").split("."):
 sys.stdout.write("\n".join(v for v in vals if isinstance(v, str)))
 ' "$1" 2>/dev/null
   fi
+}
+
+# json_strings — every text value in the tool input, decoded, one after another; then each
+# short one again as "key": "value", so a password argument is still recognised by its name.
+json_strings() {
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$input" | jq -r '.tool_input | (.. | strings),
+      (.. | objects | to_entries[] | select(.value | type == "string") | "\"\(.key)\": \"\(.value)\"")' 2>/dev/null
+  elif command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$input" | python3 -c '
+import json, sys
+values, pairs = [], []
+def walk(node):
+    if isinstance(node, str):
+        values.append(node)
+    elif isinstance(node, list):
+        for item in node:
+            walk(item)
+    elif isinstance(node, dict):
+        for key, item in node.items():
+            if isinstance(item, str):
+                pairs.append("\"%s\": \"%s\"" % (key, item))
+            walk(item)
+try:
+    walk(json.load(sys.stdin).get("tool_input"))
+except Exception:
+    pass
+sys.stdout.buffer.write("\n".join(values + pairs + [""]).encode("utf-8", "replace"))
+' 2>/dev/null
+  fi
+}
+
+# mcp_paths [field…] — every file an MCP call names, one per line. A URI is also given without
+# its scheme, query and %-escapes, so file:///p/%2Eenv?x counts as /p/.env.
+mcp_paths() {
+  local key v
+  for key in .tool_input.path .tool_input.file_path .tool_input.filename .tool_input.filePath .tool_input.uri \
+             '.tool_input.paths[]' '.tool_input.files[]' '.tool_input.files[].path' "$@"; do
+    while IFS= read -r v || [[ -n "$v" ]]; do
+      [[ -n "$v" ]] || continue
+      printf '%s\n' "$v"
+      [[ "$v" =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]] || continue
+      v="${v#*://}"; v="${v%%[?#]*}"; v="${v//\\/\\\\}"
+      printf '%b\n' "${v//%/\\x}"
+    done < <(json_field "$key")
+  done
 }
 
 # Every deny ends with the hand-off: the developer runs the step, outside the chat.
@@ -389,7 +438,10 @@ SCAN_BIG_TAIL="Read a bounded, checked excerpt instead (for a log: the specific 
 # or it becomes dead code — test-secret-scanning.sh has a case per class to catch that.
 # One compiled regex, not a loop of index() calls: on BSD awk the loop costs 929ms on a
 # 4MB log where this costs 126ms, which is awk's floor for reading the file at all.
-SECRET_ANCHORS_RE='akia|asia|sk-ant-|sk-proj-|sk_live_|rk_live_|gh[pousr]_|github_pat_|glpat-|xox|aiza|sg\.|npm_|dop_v1_|dp.st.|dp.sa.|dp.pt.|dp.ct.|dp.scim.|dp.audit.|eyj|-----begin|mysql://|mariadb://|postgres|mongodb|rediss?://|amqp|mssql://|sqlserver://|ftp://|https?://|password|passwd|_pwd|secret|token|api_?key|app_key|access_key|encryption_key|auth_?key|private_key'
+SECRET_ANCHORS_RE='akia|asia|sk-ant-|sk-proj-|sk_live_|rk_live_|gh[pousr]_|github_pat_|glpat-|xox|aiza|sg\.|npm_|dop_v1_|dp.st.|dp.sa.|dp.pt.|dp.ct.|dp.scim.|dp.audit.|eyj|-----begin|mysql://|mariadb://|postgres|mongodb|rediss?://|amqp|mssql://|sqlserver://|ftp://|password|passwd|_pwd|secret|token|api_?key|app_key|access_key|encryption_key|auth_?key|private_key'
+# Only a web address with a login in it can match, and lockfiles hold thousands without one. On
+# its own line, or this file's source would itself look like such an address.
+SECRET_ANCHORS_RE+='|https?://[^:/@"]+:[^@"]+@'
 
 # secret_scan <path> — echo a finding; 0 = credential found, 1 = clean/not applicable,
 # 2 = could not be scanned. Fail closed: callers deny on both 0 and 2.
@@ -404,7 +456,7 @@ SECRET_ANCHORS_RE='akia|asia|sk-ant-|sk-proj-|sk_live_|rk_live_|gh[pousr]_|githu
 #
 # Stage 2 runs the precise regexes over only those candidate lines.
 secret_scan() {
-  local f="$1" base size head_bytes text_bytes scan_target candidates lines
+  local f="$1" base size head_bytes text_bytes scan_target candidates lines capped=""
   [[ -f "$f" && -r "$f" ]] || return 1
   scan_allowed "$f" && return 1
   base="$(lower "${f##*/}")"
@@ -432,16 +484,22 @@ secret_scan() {
   candidates="$(SECRET_ANCHORS_RE="$SECRET_ANCHORS_RE" LC_ALL=C awk '
     BEGIN { re = ENVIRON["SECRET_ANCHORS_RE"] }
     {
-      if (tolower($0) ~ re) { print FNR ":" $0; hits++ }
-      if (hits >= 2000) exit
+      if (tolower($0) !~ re) next
+      if (++hits > 2000) { print "capped"; exit }
+      print FNR ":" $0
     }' "$scan_target" 2>/dev/null)"
   [[ -n "$candidates" ]] || return 1
+  if [[ "$candidates" == *$'\n'capped ]]; then capped=1; candidates="${candidates%$'\n'capped}"; fi
 
   # Stage 2, over candidate lines only. Each already carries its "NN:" prefix.
   lines=$( { LC_ALL=C grep -E -e "$SECRET_CONTENT_RE" <<< "$candidates" 2>/dev/null
              LC_ALL=C grep -iE -e "$SECRET_ASSIGN_RE" <<< "$candidates" 2>/dev/null
            } | LC_ALL=C grep -viE -e "$SECRET_PLACEHOLDER_RE" \
              | cut -d: -f1 | sort -n -u | head -5 | paste -sd, - )
+  if [[ -z "$lines" && -n "$capped" ]]; then
+    printf 'has more than 2000 lines that could hold a credential, too many to check'
+    return 2
+  fi
   [[ -n "$lines" ]] || return 1
   printf 'credential-shaped content (line %s)' "$lines"
   return 0
@@ -556,6 +614,16 @@ content_secret_hits() {
   text="$(cat)"
   { LC_ALL=C grep -E -e "$SECRET_CONTENT_RE" <<< "$text" 2>/dev/null
     LC_ALL=C grep -iE -e "$SECRET_ASSIGN_RE" <<< "$text" 2>/dev/null
+  } | LC_ALL=C grep -vcE -e "$SECRET_PLACEHOLDER_RE"
+}
+
+# secret_value_hits — the same count, with the placeholder test on the matched value only, so
+# the word "example" elsewhere on the line or in the text doesn't excuse a real credential.
+secret_value_hits() {
+  local text
+  text="$(cat)"
+  { LC_ALL=C grep -oE -e "$SECRET_CONTENT_RE" <<< "$text" 2>/dev/null
+    LC_ALL=C grep -oiE -e "$SECRET_ASSIGN_RE" <<< "$text" 2>/dev/null
   } | LC_ALL=C grep -vcE -e "$SECRET_PLACEHOLDER_RE"
 }
 
@@ -679,9 +747,10 @@ SEARCH_TAIL="Search a narrower path, or exclude secret files (grep -r --exclude=
 # staged_leaks <dir> <all> — what a commit would put into the repository's history: a staged
 # secret file, or an added line with a credential. With all=1 (git commit -a) unstaged
 # changes to tracked files count too. Prints "file<TAB>path" or "content<TAB>path:line", or
-# "gitleaks<TAB>path (rule)" for a finding only gitleaks makes. Never prints the value.
+# "gitleaks<TAB>path (rule)" for a finding only gitleaks makes, or "big<TAB>" when the diff is
+# too large to check. Never prints the value.
 staged_leaks() {
-  local dir="$1" all="$2" names f lf hit out
+  local dir="$1" all="$2" names f lf hit out big=""
   git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || return 1
   names="$(git -C "$dir" diff --cached --name-only --diff-filter=ACMR 2>/dev/null
            [[ "$all" == 1 ]] && git -C "$dir" diff --name-only --diff-filter=ACMR 2>/dev/null)"
@@ -693,8 +762,9 @@ staged_leaks() {
   done <<< "$names"
   hit="$( { git -C "$dir" diff --cached -U0 --no-color --no-ext-diff --diff-filter=ACMR 2>/dev/null
             [[ "$all" == 1 ]] && git -C "$dir" diff -U0 --no-color --no-ext-diff --diff-filter=ACMR 2>/dev/null
-          } | head -c 8000000 | SECRET_ANCHORS_RE="$SECRET_ANCHORS_RE" TRACKED_RE="$TRACKED_CONFIG_RE" LC_ALL=C awk '
+          } | SECRET_ANCHORS_RE="$SECRET_ANCHORS_RE" TRACKED_RE="$TRACKED_CONFIG_RE" LC_ALL=C awk '
       BEGIN { re = ENVIRON["SECRET_ANCHORS_RE"]; tracked_re = ENVIRON["TRACKED_RE"] }
+      { bytes += length($0) + 1; if (bytes > 8000000) { print "too big"; exit } }
       # Templates and the tracked EE config are skipped here, in one pass: a shell loop per
       # added line costs a process per line and takes minutes on a large first commit.
       /^\+\+\+ / { f = substr($0, 5); sub(/^b\//, "", f); lf = tolower(f)
@@ -702,6 +772,7 @@ staged_leaks() {
                     next }
       /^@@/ { split($3, a, ","); n = substr(a[1], 2) - 1; next }
       /^\+/ { n++; if (!skip && tolower($0) ~ re) print f ":" n ":" substr($0, 2) }')"
+  [[ "$hit" == "too big" || "$hit" == *$'\n'"too big" ]] && big=1
   # Both patterns over the same added lines (a here-string each: one stdin can't feed two greps).
   hit="$( { LC_ALL=C grep -E -e "$SECRET_CONTENT_RE" <<< "$hit"; LC_ALL=C grep -iE -e "$SECRET_ASSIGN_RE" <<< "$hit"; } 2>/dev/null \
     | head -501)"
@@ -721,6 +792,7 @@ staged_leaks() {
     if scan_allowed "${_h%%:*}"; then [[ -n "$_fixture" ]] || _fixture="$_h"
     else printf 'content\t%s' "$_h"; return 0; fi
   done <<< "$hit"
+  if [[ -n "$big" ]]; then printf 'big\t'; return 0; fi
   if [[ -n "$_fixture" ]]; then printf 'fixture\t%s' "$_fixture"; return 0; fi
   if command -v gitleaks >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
     out="$(cd "$dir" && { gitleaks git --staged --pre-commit --no-banner --redact --exit-code 0 -f json -r - . 2>/dev/null
@@ -741,12 +813,70 @@ commit_verdict() {
           COMMIT_REASON="Blocked by ai-config safety guard: the commit would add '${what}', a secret file, to the repository's history (and to GitHub on the next push). Unstage it with: git rm --cached '${what}' (the file stays on disk), and make sure .gitignore covers it." ;;
     content) COMMIT_DECISION=deny
           COMMIT_REASON="Blocked by ai-config safety guard: the commit adds credential-shaped content at ${what}. Move the value to the untracked .env and read it from the environment, then re-stage. Once a secret is in git history (and pushed), it has to be rotated." ;;
+    big) COMMIT_DECISION=deny
+          COMMIT_REASON="Blocked by ai-config safety guard: the commit's changes are over 8 MB, too much to check for credentials. Commit in smaller parts: each is then checked." ;;
     fixture) COMMIT_DECISION=ask
           COMMIT_REASON="The commit adds credential-shaped content at ${what}, in a file ai-config.conf [scan] lists as a test fixture. Confirm it is a fake value before committing." ;;
     gitleaks) COMMIT_DECISION=ask
           COMMIT_REASON="gitleaks flags a possible secret in the staged changes at ${what}. Check that line before committing; approve only if it is a false positive (mark it with a gitleaks:allow comment to silence it)." ;;
   esac
   return 0
+}
+
+# stage_preview <dir> <add records> — stage what the records name (guard_awk commit) into a
+# throwaway index and object folder, with git itself, so the commit check sees exactly what the
+# command is about to add. The repository isn't touched. Sets PREVIEW to that folder and
+# PREVIEW_OBJS to the repository's own objects; returns 1
+# when that takes over about 4 seconds: a hook that times out lets the command run.
+stage_preview() {
+  local dir="$1" top idx pid i
+  top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || return 0
+  idx="$(git -C "$dir" rev-parse --git-path index)"; [[ "$idx" == /* ]] || idx="$dir/$idx"
+  PREVIEW_OBJS="$(git -C "$dir" rev-parse --git-path objects)"; [[ "$PREVIEW_OBJS" == /* ]] || PREVIEW_OBJS="$dir/$PREVIEW_OBJS"
+  PREVIEW_OBJS="$(cd "$PREVIEW_OBJS" 2>/dev/null && pwd)" || return 1
+  PREVIEW="$(mktemp -d)" || return 1
+  mkdir "$PREVIEW/objects" || return 1
+  if [[ -f "$idx" ]]; then cp "$idx" "$PREVIEW/index" || return 1; fi
+  (
+    child=""
+    trap '[[ -n "$child" ]] && kill "$child" 2>/dev/null; exit 1' TERM
+    export GIT_INDEX_FILE="$PREVIEW/index" GIT_OBJECT_DIRECTORY="$PREVIEW/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$PREVIEW_OBJS"
+    stage() { git -c core.fsmonitor=false -c core.splitIndex=false -C "$@" & child=$!; wait "$child"; }
+    while IFS=$'\037' read -r -a rec; do
+      [[ "${rec[0]:-}" == add && "$(git -C "${rec[1]}" rev-parse --show-toplevel)" == "$top" ]] || continue
+      read -r -a flags <<< "${rec[2]:-}"
+      paths=("${rec[@]:3}")
+      stage "${rec[1]}" add ${flags[@]+"${flags[@]}"} -- ${paths[@]+"${paths[@]}"} && continue
+      # One path git refuses (missing, ignored) must not hide the others.
+      for p in ${paths[@]+"${paths[@]}"}; do stage "${rec[1]}" add ${flags[@]+"${flags[@]}"} -- "$p"; done
+    done <<< "$2"
+  ) >/dev/null 2>&1 &
+  pid=$!
+  for ((i = 0; i < 80; i++)); do
+    kill -0 "$pid" 2>/dev/null || { wait "$pid" 2>/dev/null; return 0; }
+    sleep 0.05
+  done
+  kill "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  return 1
+}
+
+# commit_check <dir> <all> <add records> — commit_verdict, with anything the same command stages.
+commit_check() {
+  local slow=""
+  PREVIEW=""
+  if [[ -z "$3" ]]; then commit_verdict "$1" "$2"; return 0; fi
+  stage_preview "$1" "$3" || slow=1
+  if [[ -n "$slow" ]]; then
+    COMMIT_DECISION=deny
+    COMMIT_REASON="Blocked by ai-config safety guard: this command stages and commits at once, and what it would add couldn't be checked for credentials in time. Stage the files in a separate call, then commit."
+  elif [[ -n "$PREVIEW" ]]; then
+    export GIT_INDEX_FILE="$PREVIEW/index" GIT_OBJECT_DIRECTORY="$PREVIEW/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$PREVIEW_OBJS"
+    commit_verdict "$1" "$2"
+    unset GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+    [[ -z "$COMMIT_DECISION" ]] || COMMIT_REASON+=" This command stages and commits at once, so nothing was staged yet: leave that file out, or stage in a separate call and check it before committing."
+  fi
+  [[ -z "$PREVIEW" ]] || rm -rf "$PREVIEW"
 }
 
 if [[ "$GUARD_MODE" == pre-commit ]]; then
@@ -821,11 +951,9 @@ case "$tool" in
     # Only a read-led tool may touch ai-config.allow (a filesystem server's write_file, an edit,
     # a move or a GitHub push of it would change the developer's own list).
     if [[ -z "$read_led" ]]; then
-      for key in .tool_input.path .tool_input.file_path .tool_input.filename .tool_input.filePath \
-                 .tool_input.destination .tool_input.source; do
-        val="$(json_field "$key")"
-        [[ -n "$val" ]] && is_allow_file "$(lower "$val")" && decide deny "$ALLOW_REASON"
-      done
+      while IFS= read -r val; do
+        is_allow_file "$(lower "$val")" && decide deny "$ALLOW_REASON"
+      done < <(mcp_paths .tool_input.destination .tool_input.source)
     fi
     if [[ "$mcp_words" =~ $ask_re ]]; then
       verb="${BASH_REMATCH[1]}${BASH_REMATCH[3]:-}"
@@ -836,19 +964,17 @@ case "$tool" in
       esac
       # Content sent out (a file pushed to GitHub, a message, a Worker script) is checked
       # for credentials first: a secret in it is not a judgement call.
-      if [[ "$(printf '%s' "$input" | content_secret_hits)" != 0 ]]; then
+      if [[ "$(json_strings | secret_value_hits)" != 0 ]]; then
         decide deny "Blocked by ai-config safety guard: the content MCP tool ${tool} would send contains credential-shaped text (private key, API token or password). Remove it and reference an environment variable or the service's secret store instead."
       fi
       decide ask "MCP tool ${tool} performs an outward or destructive action (${verb}) — ${why}"
     fi
     # A read-led tool naming a secret file (get_file_contents path=.env) returns its contents.
-    for key in .tool_input.path .tool_input.file_path .tool_input.filename .tool_input.filePath; do
-      val="$(json_field "$key")"
-      [[ -n "$val" ]] || continue
+    while IFS= read -r val; do
       if is_secret_path "$(lower "$val")"; then
         decide deny "Blocked by ai-config safety guard: MCP tool ${tool} would return '${val##*/}', which $SECRET_REASON"
       fi
-    done
+    done < <(mcp_paths)
 
     sql_re=' (query|execute|sql) '
     if [[ "$mcp_words" =~ $sql_re ]]; then
@@ -955,6 +1081,1105 @@ esac
 # ---------------------------------------------------------------------------
 cmd="$(json_field .tool_input.command)"
 [[ -n "$cmd" ]] || exit 0
+
+# --- One shell parser for every check that needs one -------------------------
+# guard_awk <mode>, the command on stdin:
+#   remote    what the command would run on a server (the [remote] rules below)
+#   ignore    the command without names it only writes to, or searches for in, an ignore file
+#   commit    what the command stages and commits
+#   readonly  1 when every part of the command is known only to read
+# Works in macOS awk, gawk and mawk.
+read -r -d '' GUARD_AWK <<'AWK'
+function lc(s) { return tolower(s) }
+function bname(p,   n, P) { n = split(p, P, "/"); return n ? P[n] : p }
+function joinw(W, a, b,   s, k) { s = ""; for (k = a; k <= b; k++) s = s (k > a ? " " : "") W[k]; return s }
+function clip(s) { gsub(/[\t\n\r"\\\001\037]/, " ", s); gsub(/  +/, " ", s); return length(s) > 80 ? substr(s, 1, 77) "..." : s }
+function res(c, W, i, m,   e) { e = i + 3; if (e > m) e = m; CD = clip(joinw(W, i, e)); return c }
+function res_d(c, d) { CD = clip(d); return c }
+function isin(w, list) { return index(" " list " ", " " w " ") > 0 }
+
+# ---- tokenizer: words (quotes removed), control operators, redirections, heredoc bodies
+function emit(T, K, n, w, x) {
+  n++; T[n] = w; K[n] = x ? "x" : "w"
+  if (EXPECT_DELIM) { HDN++; HDI[HDN] = EXPECT_DELIM; HDD[HDN] = w; HDS[HDN] = EXPECT_STRIP; BQ[EXPECT_DELIM] = WQ; EXPECT_DELIM = 0 }
+  WQ = 0
+  return n
+}
+function subst_end(s, i, len,   j, d, c) {
+  if (substr(s, i, 1) == "`") { j = index(substr(s, i + 1), "`"); return j ? i + j : len }
+  d = 0
+  for (j = i + 1; j <= len; j++) { c = substr(s, j, 1); if (c == "(") d++; else if (c == ")") { d--; if (d == 0) return j } }
+  return len
+}
+function subst_inner(s, i, e) { return substr(s, i, 1) == "`" ? substr(s, i + 1, e - i - 1) : substr(s, i + 2, e - i - 2) }
+function tokenize(s, T, K, B,    n, i, len, c, c2, c3, w, inw, x, j, e, k, line, test, body, op) {
+  n = 0; len = length(s); w = ""; inw = 0; x = 0; HDN = 0; EXPECT_DELIM = 0; WQ = 0; split("", BQ)
+  i = 1
+  while (i <= len) {
+    c = substr(s, i, 1)
+    # $'…': escapes this doesn't decode become \001, which no check accepts as readable.
+    if (c == "$" && substr(s, i + 1, 1) == Q1) {
+      inw = 1; WQ = 1
+      for (i += 2; i <= len && (c = substr(s, i, 1)) != Q1; i++) {
+        if (c != "\\") { w = w c; continue }
+        c2 = substr(s, ++i, 1)
+        if (c2 == "n") w = w "\n"
+        else if (c2 == "t") w = w "\t"
+        else w = w ((c2 == Q1 || c2 == "\"" || c2 == "\\") ? c2 : "\001")
+      }
+      i++; continue
+    }
+    if (c == Q1) {
+      WQ = 1
+      j = index(substr(s, i + 1), Q1)
+      if (j == 0) { w = w substr(s, i + 1); inw = 1; break }
+      w = w substr(s, i + 1, j - 1); i += j + 1; inw = 1; continue
+    }
+    if (c == "\"") {
+      inw = 1; WQ = 1; i++
+      while (i <= len) {
+        c = substr(s, i, 1)
+        if (c == "\\") {
+          c2 = substr(s, i + 1, 1)
+          if (c2 == "\n") { i += 2; continue }
+          if (index("\"\\$`", c2)) { w = w c2; i += 2; continue }
+          w = w c; i++; continue
+        }
+        if (c == "\"") { i++; break }
+        if (c == "`" || (c == "$" && substr(s, i + 1, 1) == "(")) {
+          e = subst_end(s, i, len); SUBS[++NSUBS] = subst_inner(s, i, e)
+          w = w substr(s, i, e - i + 1); x = 1; i = e + 1; continue
+        }
+        w = w c; i++
+      }
+      continue
+    }
+    if (c == "\\") { c2 = substr(s, i + 1, 1); if (c2 != "\n") { w = w c2; inw = 1; WQ = 1 }; i += 2; continue }
+    if (c == "`" || (c == "$" && substr(s, i + 1, 1) == "(")) {
+      e = subst_end(s, i, len); SUBS[++NSUBS] = subst_inner(s, i, e)
+      w = w substr(s, i, e - i + 1); x = 1; inw = 1; i = e + 1; continue
+    }
+    if (c == "$" && substr(s, i + 1, 1) == "{") {
+      j = index(substr(s, i), "}"); if (j == 0) j = len - i + 1
+      w = w substr(s, i, j); inw = 1; i += j; continue
+    }
+    if (c == "#" && !inw) { j = index(substr(s, i), "\n"); if (j == 0) break; i += j - 1; continue }
+    if (c == " " || c == "\t") { if (inw) { n = emit(T, K, n, w, x); w = ""; inw = 0; x = 0 }; i++; continue }
+    if (index("\n;&|()<>", c)) {
+      if (inw && (c == "<" || c == ">") && w ~ /^[0-9]+$/ && !x) { w = ""; inw = 0 }
+      if (inw) { n = emit(T, K, n, w, x); w = ""; inw = 0; x = 0 }
+      c2 = substr(s, i + 1, 1); c3 = substr(s, i + 2, 1)
+      if (c == "\n") {
+        n++; T[n] = ";"; K[n] = "o"; i++
+        for (k = 1; k <= HDN; k++) {
+          body = ""
+          while (i <= len) {
+            j = index(substr(s, i), "\n")
+            line = j ? substr(s, i, j - 1) : substr(s, i)
+            i = j ? i + j : len + 1
+            test = line; if (HDS[k]) sub(/^\t+/, "", test)
+            if (test == HDD[k]) break
+            body = body line "\n"
+          }
+          B[HDI[k]] = body
+        }
+        HDN = 0
+        continue
+      }
+      if (c == "<") {
+        if (c2 == "<" && c3 == "<") op = "<<<"
+        else if (c2 == "<" && c3 == "-") op = "<<-"
+        else if (c2 == "<") op = "<<"
+        else if (c2 == ">") op = "<>"
+        else if (c2 == "&") op = "<&"
+        else op = "<"
+        n++; T[n] = op; K[n] = "r"; B[n] = ""; i += length(op)
+        if (op == "<<" || op == "<<-") { EXPECT_DELIM = n; EXPECT_STRIP = (op == "<<-") }
+        continue
+      }
+      if (c == ">") {
+        if (c2 == ">") op = ">>"; else if (c2 == "&") op = ">&"; else if (c2 == "|") op = ">|"; else op = ">"
+        n++; T[n] = op; K[n] = "r"; i += length(op); continue
+      }
+      if (c == "&" && c2 == ">") { op = (c3 == ">") ? "&>>" : "&>"; n++; T[n] = op; K[n] = "r"; i += length(op); continue }
+      if (c == "&") op = (c2 == "&") ? "&&" : "&"
+      else if (c == "|") { op = (c2 == "|") ? "||" : "|"; if (c2 == "&") i++ }
+      else op = c
+      n++; T[n] = op; K[n] = "o"; i += length(op)
+      continue
+    }
+    w = w c; inw = 1; i++
+  }
+  if (inw) n = emit(T, K, n, w, x)
+  return n
+}
+
+# ---- variables: VAR=value earlier in the command, so `$W option update` is still seen
+function repl(s, a, b,   p, out) { out = ""; while ((p = index(s, a)) > 0) { out = out substr(s, 1, p - 1) b; s = substr(s, p + length(a)) }; return out s }
+function repl_var(s, a, b,   p, out, nx) {
+  out = ""
+  while ((p = index(s, a)) > 0) {
+    nx = substr(s, p + length(a), 1)
+    if (nx ~ /[A-Za-z0-9_]/) { out = out substr(s, 1, p + length(a) - 1); s = substr(s, p + length(a)); continue }
+    out = out substr(s, 1, p - 1) b; s = substr(s, p + length(a))
+  }
+  return out s
+}
+function expand(w,   k) {
+  if (index(w, "$") == 0) return w
+  for (k in VARS) { w = repl(w, "${" k "}", VARS[k]); w = repl_var(w, "$" k, VARS[k]) }
+  return w
+}
+function seg_expand(W, WK, m,   N, NK, nm, i, j, k, v, P, np) {
+  split("", N); split("", NK); nm = 0
+  for (i = 1; i <= m; i++) {
+    v = W[i]
+    if (v ~ /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/) {
+      k = v; gsub(/[${}]/, "", k)
+      if (k in VARS) { np = split(VARS[k], P, /[ \t]+/); for (j = 1; j <= np; j++) if (P[j] != "") { N[++nm] = P[j]; NK[nm] = "w" }; continue }
+    }
+    N[++nm] = expand(v); NK[nm] = WK[i]
+  }
+  i = (nm > 0 && isin(N[1], "export local readonly declare typeset")) ? 2 : 1
+  for (; i <= nm; i++) {
+    if (N[i] !~ /^[A-Za-z_][A-Za-z0-9_]*=/) break
+    k = index(N[i], "="); VARS[substr(N[i], 1, k - 1)] = substr(N[i], k + 1)
+  }
+  for (i = 1; i <= nm; i++) { W[i] = N[i]; WK[i] = NK[i] }
+  for (i = nm + 1; i <= m; i++) { delete W[i]; delete WK[i] }
+  return nm
+}
+
+# ---- walk: split into simple commands; "local" finds remote invocations, "remote" classifies
+function walk(s, level, sinp, skind, depth,    T, K, B, n, t, W, WK, m, prev, hb, hk, out, cls, worst, wd, s0, s1, k, op, opi, tg) {
+  if (depth > 6) return res_d("opaque", "nested too deeply to inspect")
+  if (level == "remote" && index(s, "\001")) return res_d("opaque", "a quoted escape the guard cannot read")
+  split("", T); split("", K); split("", B); split("", W); split("", WK)
+  s0 = NSUBS; n = tokenize(s, T, K, B); s1 = NSUBS
+  worst = "safe"; wd = ""; prev = ""; m = 0; hb = ""; hk = ""; out = 0
+  for (t = 1; t <= n + 1; t++) {
+    if (t <= n && K[t] == "r") {
+      op = T[t]; opi = t; tg = ""
+      if (t < n && K[t + 1] != "o" && K[t + 1] != "r") { tg = T[t + 1]; t++ }
+      if (op == "<<" || op == "<<-") { hb = B[opi]; hk = "heredoc" }
+      else if (op == "<<<") { hb = tg; hk = "herestring" }
+      else if (op == "<" || op == "<>") hk = "file"
+      else if (op == ">&" || op == "<&") { if (tg !~ /^[0-9-]*$/ && tg != "/dev/null") out = 1 }
+      else if (tg != "/dev/null") out = 1
+      continue
+    }
+    if (t <= n && K[t] != "o") { m++; W[m] = T[t]; WK[m] = K[t]; continue }
+    if (m > 0) {
+      if (hk == "" && prev != "|" && skind != "") { hb = sinp; hk = skind }
+      m = seg_expand(W, WK, m)
+      if (m > 0) {
+        if (level == "local") local_seg(W, WK, m, hb, hk, depth)
+        else { cls = remote_seg(W, WK, m, prev, hb, hk, out, depth); if (RANK[cls] > RANK[worst]) { worst = cls; wd = CD } }
+      }
+    }
+    if (t <= n) prev = T[t]
+    m = 0; hb = ""; hk = ""; out = 0; split("", W); split("", WK)
+  }
+  if (level == "local") for (k = s0 + 1; k <= s1; k++) walk(SUBS[k], "local", "", "", depth + 1)
+  CD = wd
+  return worst
+}
+
+# Wrappers that run the next word as the command. Sets WRAP_SHELL for sudo -i / -s.
+function skip_wrappers(W, m, i,   b) {
+  while (i <= m) {
+    if (W[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { i++; continue }
+    b = lc(bname(W[i]))
+    if (b == "sudo" || b == "doas") {
+      i++
+      while (i <= m && W[i] ~ /^-/) { if (W[i] ~ /^-[a-zA-Z]*[is]$/ && W[i] !~ /^--/) WRAP_SHELL = 1; if (W[i] ~ /^-[ugChpDrtU]$/) i++; i++ }
+      continue
+    }
+    if (b == "env") { i++; while (i <= m && (W[i] ~ /^-/ || W[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) { if (W[i] ~ /^-[uSC]$/) i++; i++ }; continue }
+    if (b == "command" && W[i + 1] ~ /^-[vV]$/) return m + 1
+    if (isin(b, "nohup time command exec builtin nice ionice stdbuf chronic")) { i++; while (i <= m && W[i] ~ /^-/) { if (W[i] == "-n" || W[i] == "-c") i++; i++ }; continue }
+    if (b == "timeout") { i++; while (i <= m && W[i] ~ /^-/) { if (W[i] ~ /^-[sk]$/) i++; i++ }; i++; continue }
+    if (b == "xargs") { WRAP_XARGS = 1; i++; while (i <= m && W[i] ~ /^-/) { if (W[i] ~ /^-[InLPEsd]$/) i++; i++ }; continue }
+    break
+  }
+  return i
+}
+function shell_string(W, i, m, anywhere,   j, a) {
+  SHS_FOUND = 0; SHS_SCRIPT = 0
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (a ~ /^-[A-Za-z]*c[A-Za-z]*$/) { SHS_FOUND = 1; return (j < m) ? W[j + 1] : "" }
+    if (a !~ /^-/ && !anywhere) { SHS_SCRIPT = 1; return "" }
+  }
+  return ""
+}
+function db_host(W, i, m,   j, a, u) {
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (a == "-h" || a == "--host" || a == "--hostname") return lc(W[j + 1])
+    if (a ~ /^--host(name)?=/) return lc(substr(a, index(a, "=") + 1))
+    if (a ~ /^-h./ && a !~ /^-help/) return lc(substr(a, 3))
+    if (a ~ /^[a-z+]+:\/\/[^\/]*@/) { u = a; sub(/^[a-z+]+:\/\/[^\/]*@/, "", u); sub(/[:\/?].*$/, "", u); return lc(u) }
+    if (a ~ /^(mongodb(\+srv)?|redis|rediss|postgres(ql)?|mysql|mariadb):\/\//) { u = a; sub(/^[a-z+]+:\/\//, "", u); sub(/[:\/?].*$/, "", u); return lc(u) }
+  }
+  return ""
+}
+function is_local_host(h) { return h == "" || isin(h, "localhost 127.0.0.1 ::1 db 0.0.0.0 host.docker.internal") || h ~ /\.ddev\.site$/ || h ~ /^\// }
+
+# ---- flat list of simple commands, for the checks that judge a command segment by segment.
+# Segment g: words SW[g,1..SC[g]] (kinds SX), redirections SRO/SRT[g,1..SRN[g]], heredoc body
+# SB (SHK its kind, SQ quoted), operators before and after it SPREV/SNEXT. SSH[g] marks a shell
+# or eval whose own command string follows as segments. Substitutions come last.
+function kw_skip(W, m,   i) { i = 1; while (i <= m && isin(W[i], "do then else elif if while until ! {")) i++; return i }
+function collect(s, depth,   T, K, B, Q, W, WK, n, t, m, op, opi, tg, prev, k, s0, s1, g, i, c, str, b) {
+  if (depth > 6) { SEG_DEEP = 1; return }
+  split("", T); split("", K); split("", B); split("", Q); split("", W); split("", WK)
+  s0 = NSUBS; n = tokenize(s, T, K, B); s1 = NSUBS
+  for (k in BQ) Q[k] = BQ[k]
+  prev = ""; m = 0; g = ++SEG_N; SRN[g] = 0
+  for (t = 1; t <= n + 1; t++) {
+    if (t <= n && K[t] == "r") {
+      op = T[t]; opi = t; tg = ""
+      if (t < n && K[t + 1] != "o" && K[t + 1] != "r") { tg = T[t + 1]; t++ }
+      k = ++SRN[g]; SRO[g, k] = op; SRT[g, k] = expand(tg)
+      if (op == "<<" || op == "<<-") { SB[g] = B[opi]; SHK[g] = "heredoc"; SQ[g] = Q[opi] }
+      else if (op == "<<<") { SB[g] = tg; SHK[g] = "herestring" }
+      else if (op == "<" || op == "<>") SHK[g] = "file"
+      continue
+    }
+    if (t <= n && K[t] != "o") { m++; W[m] = T[t]; WK[m] = K[t]; continue }
+    if (m > 0) m = seg_expand(W, WK, m)
+    SC[g] = m; SPREV[g] = prev; SNEXT[g] = (t <= n) ? T[t] : ""
+    for (k = 1; k <= m; k++) { SW[g, k] = W[k]; SX[g, k] = WK[k] }
+    # The shell runs $(…) and backticks in an unquoted heredoc body.
+    if (SHK[g] == "heredoc" && !SQ[g] && SB[g] ~ /\$\(|`/) { b = SB[g]; gsub(/"/, "", b); collect("echo \"" b "\"", depth + 1) }
+    if (m > 0) {
+      WRAP_SHELL = 0; i = skip_wrappers(W, m, kw_skip(W, m)); c = (i <= m) ? lc(bname(W[i])) : ""
+      if (isin(c, "bash sh zsh dash ksh su")) {
+        str = shell_string(W, i, m, c == "su")
+        if (SHS_FOUND) { SSH[g] = str; collect(str, depth + 1) }
+        else if (!SHS_SCRIPT && (SHK[g] == "heredoc" || SHK[g] == "herestring")) { SSH[g] = SB[g]; collect(SB[g], depth + 1) }
+      } else if (c == "eval") { SSH[g] = joinw(W, i + 1, m); collect(SSH[g], depth + 1) }
+    }
+    if (t <= n) { prev = T[t]; g = ++SEG_N; SRN[g] = 0 }
+    m = 0; split("", W); split("", WK)
+  }
+  for (k = s0 + 1; k <= s1; k++) collect(SUBS[k], depth + 1)
+}
+function load_seg(g, W, WK,   k) { split("", W); split("", WK); for (k = 1; k <= SC[g]; k++) { W[k] = SW[g, k]; WK[k] = SX[g, k] }; return SC[g] }
+
+# ---- what a sed or awk program does. Anything not recognised counts as writing.
+function bracket_end(p, i, len,   k, e) { # p[i] is "[": index of its closing "]", or 0
+  k = i + 1
+  if (substr(p, k, 1) == "^") k++
+  if (substr(p, k, 1) == "]") k++
+  while (k <= len) {
+    e = substr(p, k, 1)
+    if (e == "]") return k
+    if (e == "[" && index(":.=", substr(p, k + 1, 1))) { e = index(substr(p, k + 2), "]"); if (!e) return 0; k += e + 2; continue }
+    k++
+  }
+  return 0
+}
+function sed_skip(p, i, d, len, regex,   c) { # index after the next unescaped delimiter, or 0
+  for (; i <= len; i++) {
+    c = substr(p, i, 1)
+    if (c == "\\") { i++; continue }
+    if (c == d) return i + 1
+    if (regex && c == "[") { i = bracket_end(p, i, len); if (!i) return 0 }
+  }
+  return 0
+}
+function sed_script(p,   i, len, c, d) {
+  i = 1; len = length(p)
+  while (i <= len) {
+    c = substr(p, i, 1)
+    if (index(" \t\n;{}", c)) { i++; continue }
+    while (c ~ /[0-9$\/\\]/) {   # addresses
+      if (c == "/" || c == "\\") {
+        d = "/"; if (c == "\\") d = substr(p, ++i, 1)
+        i = sed_skip(p, i + 1, d, len, 1); if (!i) { SED_W = 1; return }
+        while (substr(p, i, 1) ~ /[IM]/) i++
+      } else if (c == "$") i++
+      else while (substr(p, i, 1) ~ /[0-9]/) i++
+      while (substr(p, i, 1) ~ /[ \t,~+]/) i++
+      c = substr(p, i, 1)
+    }
+    while (substr(p, i, 1) ~ /[ \t!]/) i++
+    c = substr(p, i, 1)
+    if (c == "" || index("\n;{}", c)) continue
+    i++
+    if (c == "#") { while (i <= len && substr(p, i, 1) != "\n") i++; continue }
+    if (c == "s" || c == "y") {
+      d = substr(p, i, 1)
+      i = sed_skip(p, i + 1, d, len, c == "s"); if (i) i = sed_skip(p, i, d, len, 0)
+      if (!i) { SED_W = 1; return }
+      if (c == "s") while (substr(p, i, 1) ~ /[gpiImM0-9 \t]/) i++
+      while (substr(p, i, 1) ~ /[ \t]/) i++
+      if (i <= len && !index("\n;}#", substr(p, i, 1))) { SED_W = 1; return }
+      continue
+    }
+    if (index("=pdDgGhHnNPxzF", c)) continue
+    if (index("lqQ", c)) { while (substr(p, i, 1) ~ /[ \t0-9]/) i++; continue }
+    if (index(":btT", c)) { while (i <= len && !index("\n;", substr(p, i, 1))) i++; continue }
+    if (index("aic", c)) { while (i <= len && substr(p, i, 1) != "\n") { if (substr(p, i, 1) == "\\") i++; i++ }; continue }
+    if (c == "r" || c == "R") { SED_R = 1; while (i <= len && substr(p, i, 1) != "\n") i++; continue }
+    SED_W = 1; return   # w, W, e, or something new
+  }
+}
+function sed_parse(W, i, m,   j, k, a, ch, v, script, have, first, nop, endo) {
+  SED_W = 0; SED_R = 0; SED_F = 0; SED_S = ""; have = 0; nop = 0; script = ""; endo = 0
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (!endo && a == "--") { endo = 1; continue }
+    if (!endo && a ~ /^--/) {
+      if (a ~ /^--(quiet|silent|regexp-extended|null-data|zero-terminated|separate|unbuffered|posix|sandbox|line-length=[0-9]+|version|help)$/) continue
+      if (a ~ /^--expression(=|$)/) { v = (a ~ /=/) ? substr(a, 14) : W[++j]; script = script (have ? "\n" : "") v; have = 1; continue }
+      SED_W = 1; return
+    }
+    if (!endo && a ~ /^-./) {
+      for (k = 2; k <= length(a); k++) {
+        ch = substr(a, k, 1)
+        if (index("nrEusz", ch)) continue
+        if (ch != "e" && ch != "l") { SED_W = 1; return }   # -i, -f, unknown
+        v = (k < length(a)) ? substr(a, k + 1) : W[++j]
+        if (ch == "e") { script = script (have ? "\n" : "") v; have = 1 }
+        break
+      }
+      continue
+    }
+    if (++nop == 1) first = a
+  }
+  if (!have) { script = first; nop-- }
+  SED_F = nop > 0; SED_S = script
+  sed_script(script)
+}
+function awk_prog(p,   i, len, c, e, prev, word, r) {
+  len = length(p); prev = ""; r = ""; word = ""
+  for (i = 1; i <= len; i++) {
+    c = substr(p, i, 1)
+    if (c == "\"") {
+      for (i++; i <= len && (c = substr(p, i, 1)) != "\""; i++) if (c == "\\") i++
+      if (i > len) { AWK_W = 1; return }
+      r = r "\"\""; prev = "\""; word = ""; continue
+    }
+    if (c == "#") { while (i < len && substr(p, i + 1, 1) != "\n") i++; continue }
+    if (c == "/") {
+      if (prev != "" && index("+-*%^", prev)) { AWK_W = 1; return }   # x++ / 2, or a regex?
+      if (prev == "" || index("(,~!&|{};\n=<>?:", prev) || isin(word, "print printf return in case exit getline")) {
+        for (i++; i <= len && (c = substr(p, i, 1)) != "/"; i++) {
+          if (c == "\n") { AWK_W = 1; return }
+          if (c == "\\") i++
+          else if (c == "[") {   # awks disagree on a "/" inside brackets
+            e = bracket_end(p, i, len)
+            if (!e || index(substr(p, i, e - i), "/")) { AWK_W = 1; return }
+            i = e
+          }
+        }
+        if (i > len) { AWK_W = 1; return }
+        r = r " 0 "; prev = "0"; word = ""; continue
+      }
+    }
+    r = r c
+    if (c ~ /[A-Za-z0-9_]/) word = (prev ~ /[A-Za-z0-9_]/ && !(substr(p, i - 1, 1) ~ /[ \t]/)) ? word c : c
+    else if (c != " " && c != "\t") word = ""
+    if (c != " " && c != "\t") prev = c
+  }
+  gsub(/\\\n/, " ", r); gsub(/(&&|\|\||,)[ \t\n]*/, " , ", r)
+  if (r ~ /[|@]/ || r ~ /print[^;}\n]*>/) AWK_W = 1
+  if (r ~ /(^|[^A-Za-z0-9_])(system|getline|ARGV|ARGC)([^A-Za-z0-9_]|$)/) AWK_W = 1
+  if (r ~ /(^|[^A-Za-z0-9_])(ENVIRON|PROCINFO|SYMTAB)([^A-Za-z0-9_]|$)/) AWK_F = 1
+}
+function awk_parse(W, i, m,   j, a, have) {
+  AWK_W = 0; AWK_F = 0; have = 0
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (a == "--") { j++; break }
+    if (a !~ /^-./) break
+    if (a == "-F" || a == "-v") { j++; continue }
+    if (a ~ /^-[Fv]/ || a ~ /^--(field-separator|assign)=/ || a ~ /^--(version|posix|re-interval|csv)$/) continue
+    AWK_W = 1; return   # -f program file, -i inplace, -l library, …
+  }
+  if (j > m) return
+  awk_prog(W[j])
+  for (j++; j <= m; j++) if (W[j] != "-" && W[j] !~ /^[A-Za-z_][A-Za-z0-9_]*=/) AWK_F = 1
+}
+
+# ---- commands that print what they read
+# Short options that take a value, so `head -n 5` isn't taken for reading a file named 5.
+function val_opts(c) {
+  if (c ~ /grep$/) return "efmABCdD"
+  if (isin(c, "rg ag ack")) return "efgtTmABCMjErdG"
+  if (c == "head" || c == "tail") return "ncs"
+  if (c == "cut") return "dfbc"
+  if (c == "sort") return "ktTSo"
+  if (c == "uniq") return "fsw"
+  if (c == "column") return "scoNHRTEW"
+  if (c == "fold") return "w"
+  if (c == "fmt") return "wpg"
+  if (c == "paste") return "d"
+  if (c == "nl") return "bdfhilnsvw"
+  if (c == "od") return "AjNtSw"
+  if (c == "xxd") return "lcgso"
+  if (c == "base64") return "wbio"
+  if (c == "hexdump") return "nefs"
+  if (c == "strings") return "nt"
+  if (c == "jq") return "L"
+  return ""
+}
+# reads_files — true when the command names files of its own, so its output isn't just what came
+# down the pipe. Sets NOPND, the operands seen. An option it can't place counts as an operand.
+function reads_files(c, W, i, m,   j, k, a, ch, v, pat, search, endo) {
+  NOPND = 0
+  if (c == "sed") { sed_parse(W, i, m); return SED_R || SED_F }
+  if (c ~ /awk$/) { awk_parse(W, i, m); return AWK_F }
+  if (c == "tr") return 0
+  if (isin(c, "ps who w last lastlog pgrep top htop lsof netstat ss dmesg journalctl history join comm diff cmp")) return 1
+  v = val_opts(c); search = isin(c, "grep egrep fgrep zgrep rg ag ack"); pat = search || c == "jq" || c == "yq"; endo = 0
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (c == "jq" && a ~ /\$ENV|(^|[^A-Za-z0-9_.])env([^A-Za-z0-9_]|$)/) return 1
+    if (!endo && a == "--") { endo = 1; continue }
+    if (a == "-") continue
+    if (!endo && a ~ /^--/) {
+      if (search && a ~ /^--regexp/) { pat = 0; if (a !~ /=/) j++ }
+      else if (a ~ /^--(file|recursive|dereference|directories|rawfile|slurpfile|from-file)/) return 1
+      else if (a ~ /^--arg(json)?$/) j += 2
+      continue
+    }
+    if (!endo && a ~ /^-./) {
+      for (k = 2; k <= length(a); k++) {
+        ch = substr(a, k, 1)
+        if (search && ch == "e") pat = 0
+        if ((search || c == "jq") && ch == "f") return 1
+        if (c ~ /grep$/ && index("rRd", ch)) return 1
+        if (index(v, ch)) { if (k == length(a)) j++; break }
+      }
+      continue
+    }
+    NOPND++
+  }
+  return NOPND > (pat ? 1 : 0)
+}
+# content_writes — true when a command that normally only prints would write or run something.
+function content_writes(c, W, i, m,   j) {
+  if (c == "sed") { sed_parse(W, i, m); return SED_W }
+  if (c ~ /awk$/) { awk_parse(W, i, m); return AWK_W }
+  for (j = i + 1; j <= m; j++) {
+    if (c == "sort" && (W[j] ~ /^-[a-zA-Z]*o/ || W[j] ~ /^--(o|compress)/)) return 1
+    if (c == "yq" && (W[j] ~ /^-[a-zA-Z]*i/ || W[j] ~ /^--inplace/)) return 1
+    if (c == "base64" && W[j] ~ /^(-o|--output)/) return 1
+    if (isin(c, "rg ag ack") && W[j] ~ /^--(pre|pager)(=|$)/) return 1
+  }
+  if (c == "uniq" || c == "xxd") { reads_files(c, W, i, m); return NOPND >= 2 }   # the second is the output
+  return 0
+}
+
+# ---- git: the subcommand after the global options, and options that run or write something
+function git_subcommand(W, i, m,   j, a) { # sets GIT_RISK; returns the index of the subcommand
+  GIT_RISK = 0; j = i + 1
+  while (j <= m && W[j] ~ /^-/) {
+    a = W[j]
+    if (a ~ /^-c/ || a ~ /^--(config-env|exec-path)/) GIT_RISK = 1
+    if (isin(a, "-C -c --config-env --git-dir --work-tree --namespace")) j++
+    j++
+  }
+  return j
+}
+# git accepts any unambiguous start of a long option, so these match shortened forms too.
+function git_risky_args(W, j, m,   s, k, a) {
+  s = lc(W[j])
+  for (k = j + 1; k <= m; k++) {
+    a = W[k]
+    if (a == "--") return 0
+    if (a ~ /^--ou/ || a ~ /^--ext(-.*)?$/ || a ~ /^--(up|upl.*)$/ || a ~ /^--upload/) return 1
+    if (s == "grep" && (a ~ /^-[a-zA-Z]*O/ || a ~ /^--op/)) return 1
+    if (s == "fetch" && a ~ /^[a-z]+::/) return 1   # ext::<command>
+  }
+  return 0
+}
+
+# ---- mode "ignore": the command without the names it only writes to, or looks for in, an
+# ignore file. One line per remaining segment, after the sed scripts that edit an ignore file.
+function is_ignore_file(p) { return bname(p) ~ /^\.(git|docker|prettier|eslint|npm|stylelint)?ignore$/ || bname(p) == ".gitattributes" }
+function out_to_ignore(g,   k, op, ok) { # 1: writes only to ignore files; 0: writes nowhere; -1: elsewhere
+  ok = 0
+  for (k = 1; k <= SRN[g]; k++) {
+    op = SRO[g, k]
+    if (op ~ /^</ || SRT[g, k] == "/dev/null" || (op == ">&" && SRT[g, k] ~ /^[0-9-]+$/)) continue
+    if (!is_ignore_file(SRT[g, k])) return -1
+    ok = 1
+  }
+  return ok
+}
+function tee_to_ignore(g,   W, WK, m, i, j, n) {
+  m = load_seg(g, W, WK); i = skip_wrappers(W, m, 1); n = 0
+  if (i > m || W[i] != "tee" || out_to_ignore(g) < 0) return 0
+  for (j = i + 1; j <= m; j++) { if (W[j] ~ /^-/) continue; if (!is_ignore_file(W[j])) return 0; n++ }
+  return n > 0
+}
+function quote_word(w) { gsub(/["\n]/, " ", w); return (w == "" || w ~ /[ \t;&|()<>]/) ? "\"" w "\"" : w }
+function ignore_mode(   g, W, WK, DROP, m, i, j, k, c, out, line, scripts, nf, bad, endo, pats, body) {
+  out = ""; scripts = ""
+  for (g = 1; g <= SEG_N; g++) {
+    m = load_seg(g, W, WK); split("", DROP); i = kw_skip(W, m); c = W[i]; body = SB[g]
+    if (c == "echo" || c == "printf") {
+      k = out_to_ignore(g)
+      if (k == 1 || (k == 0 && SNEXT[g] == "|" && tee_to_ignore(g + 1))) for (j = i + 1; j <= m; j++) DROP[j] = 1
+    } else if ((c == "cat" && i == m && out_to_ignore(g) == 1) || tee_to_ignore(g)) {
+      # A body that runs something is also a segment of its own (see collect).
+      if (SHK[g] == "heredoc") body = ""
+    } else if (isin(c, "grep egrep fgrep rg")) {
+      nf = 0; bad = 0; endo = 0; pats = 0; k = 0
+      for (j = i + 1; j <= m && !bad; j++) {
+        if (!endo && W[j] == "--") endo = 1
+        else if (!endo && W[j] ~ /^-[a-zA-Z]*e$/ && W[j] !~ /[fABCmdD]/) { DROP[++j] = 1; pats = 1 }
+        else if (!endo && (W[j] ~ /^-[rnilvwcoqshxzuEFGP]+$/ || W[j] ~ /^--(quiet|silent|line-number|ignore-case|fixed-strings|extended-regexp|line-regexp|word-regexp|count|invert-match|no-messages)$/)) continue
+        else if (!endo && W[j] ~ /^-./) bad = 1
+        else if (!k) k = j
+        else { nf++; if (!is_ignore_file(W[j])) bad = 1 }
+      }
+      if (pats && k) { nf++; if (!is_ignore_file(W[k])) bad = 1 }
+      else if (k) DROP[k] = 1
+      # Without a file it filters what is piped in; the segment before it is judged itself.
+      if (bad || (nf == 0 && SPREV[g] != "|")) split("", DROP)
+    } else if (c == "sed") {
+      # Deleting or replacing a line of an ignore file: the script names the secret, no more.
+      nf = 0; k = 0; bad = 0
+      for (j = i + 1; j <= m; j++) {
+        if (W[j] ~ /^-[inrE]+$/ || W[j] == "") continue
+        if (!k) k = j; else { nf++; if (!is_ignore_file(W[j])) bad = 1 }
+      }
+      if (k && nf && !bad && W[k] ~ /^(\/[^\/]*\/[dp]|s\/[^\/]*\/[^\/]*\/g?)$/) { DROP[k] = 1; scripts = scripts " " W[k] }
+    }
+    line = ""
+    for (j = 1; j <= m; j++) if (!(j in DROP) && !(g in SSH && index(SSH[g], W[j]))) line = line " " quote_word(W[j])
+    # An input file is read whatever the command is, so it is listed as a read of its own.
+    for (k = 1; k <= SRN[g]; k++) {
+      if (SRO[g, k] == "<" || SRO[g, k] == "<>") out = out "cat " quote_word(SRT[g, k]) "\n"
+      else line = line " " SRO[g, k] " " quote_word(SRT[g, k])
+    }
+    if (body != "" && !(g in SSH)) line = line " " quote_word(body)
+    if (SNEXT[g] == "|") line = line " |"
+    out = out substr(line, 2) "\n"
+  }
+  gsub(/\n/, " ", scripts)
+  printf "%s\037%s", scripts, out
+}
+
+# ---- mode "commit": what the command stages, and each commit with the paths it takes itself
+#   add <dir> <flags> <path>…     commit <dir> <all>
+function join_path(d, p) {
+  if (p ~ /^~(\/|$)/) p = ENVIRON["HOME"] substr(p, 2)
+  return (p ~ /^\//) ? p : d "/" p
+}
+function unknown_word(w, k) { return k == "x" || w ~ /[$`{\n]/ || index(w, "\001") || index(w, "\037") }
+function commit_mode(   g, W, WK, m, i, j, k, c, s, a, ch, d, gd, unk, sp, STK, SU, flags, paths, whole, all, dry, endo) {
+  d = ENVIRON["GW_CWD"]; sp = 0; unk = 0
+  for (g = 1; g <= SEG_N; g++) {
+    m = load_seg(g, W, WK); WRAP_XARGS = 0
+    i = skip_wrappers(W, m, kw_skip(W, m)); c = (i <= m && !(g in SSH)) ? bname(W[i]) : ""
+    if (c == "cd" || c == "pushd") {
+      if (i < m && !unknown_word(W[i + 1], WK[i + 1]) && W[i + 1] !~ /^-/) d = join_path(d, W[i + 1])
+      else unk = 1   # a folder this can't work out: look at everything instead
+    } else if (c == "git") {
+      gd = d; whole = 0
+      s = git_subcommand(W, i, m)
+      for (j = i + 1; j < s; j++) if (W[j] == "-C") { if (unknown_word(W[j + 1], WK[j + 1])) whole = 1; else gd = join_path(gd, W[j + 1]) }
+      paths = ""; flags = ""; all = 0; dry = 0; endo = 0
+      if (W[s] == "add" || W[s] == "stage" || W[s] == "commit") {
+        for (j = s + 1; j <= m; j++) {
+          a = W[j]
+          if (!endo && a == "--") { endo = 1; continue }
+          if (!endo && a ~ /^--/) {
+            if (a ~ /^--pathspec-from-file/) { whole = 1; if (a !~ /=/) j++ }
+            else if (W[s] == "commit") {
+              if (a == "--all" || a ~ /^--(patch|interactive)$/) all = 1
+              if (a ~ /^--(message|file|author|date|template|reuse-message|reedit-message|fixup|squash|cleanup|trailer)$/) j++
+            }
+            else if (a == "--all" || a == "--no-ignore-removal") flags = flags " -A"
+            else if (a ~ /^--(update|patch|interactive|edit)$/) flags = flags " -u"
+            else if (a == "--force") flags = flags " -f"
+            else if (a == "--dry-run") dry = 1
+            continue
+          }
+          if (!endo && a ~ /^-./) {
+            for (k = 2; k <= length(a); k++) {
+              ch = substr(a, k, 1)
+              if (W[s] == "commit") {
+                if (ch == "a" || ch == "p") all = 1
+                if (index("mFCct", ch)) { if (k == length(a)) j++; break }
+                if (index("Su", ch)) break
+              }
+              else if (ch == "A") flags = flags " -A"
+              else if (index("upie", ch)) flags = flags " -u"
+              else if (ch == "f") flags = flags " -f"
+              else if (ch == "n") dry = 1
+            }
+            continue
+          }
+          if (unknown_word(a, WK[j])) whole = 1
+          else paths = paths "\037" ((a ~ /^~\//) ? join_path(gd, a) : a)
+        }
+        if ((unk || WRAP_XARGS) && (W[s] != "commit" || paths != "")) whole = 1
+        if (W[s] == "commit") {
+          if (paths != "" || whole) printf "add\037%s\037%s\037%s\n", gd, whole ? "-A" : "", whole ? ":/" : substr(paths, 2)
+          printf "commit\037%s\037%d\n", gd, all
+        } else if (!dry && whole) printf "add\037%s\037-A%s\037:/\n", gd, (flags ~ /-f/) ? " -f" : ""
+        else if (!dry && (paths != "" || flags ~ /-[Au]/)) printf "add\037%s\037%s\037%s\n", gd, substr(flags, 2), substr(paths, 2)
+      }
+      else if (W[s] == "update-index") printf "add\037%s\037-A\037:/\n", gd
+    }
+    if (SNEXT[g] == "(") { STK[++sp] = d; SU[sp] = unk }
+    else if (SNEXT[g] == ")" && sp > 0) { d = STK[sp]; unk = SU[sp]; sp-- }
+  }
+}
+
+# ---- mode "readonly": prints 1 when every segment is a command known only to read
+function readonly_seg(g,   W, WK, m, i, j, c, op, s) {
+  for (j = 1; j <= SRN[g]; j++) {
+    op = SRO[g, j]
+    if (op ~ /^</ || SRT[g, j] == "/dev/null" || (op == ">&" && SRT[g, j] ~ /^[0-9-]+$/)) continue
+    return 0
+  }
+  if (g in SSH) return 1   # the command it is given follows as segments
+  m = load_seg(g, W, WK); i = skip_wrappers(W, m, kw_skip(W, m))
+  if (i > m) return 1
+  c = lc(bname(W[i]))
+  if (isin(c, SAFE_CMD) || isin(c, READONLY_CMD) || c == "[" || c == "[[") return 1
+  if (isin(c, CONTENT_CMD) || c == "bat") return !content_writes(c, W, i, m)
+  if (c == "find") { for (j = i + 1; j <= m; j++) if (W[j] ~ FIND_WRITES) return 0; return 1 }
+  if (isin(c, "bash sh zsh")) return W[i + 1] == "-n"
+  if (c == "gh") return isin(W[i + 1], "pr issue")   # changes GitHub, not files; asked about below
+  if (c == "git") {
+    s = git_subcommand(W, i, m)
+    return !GIT_RISK && isin(W[s], "status log show diff rev-parse ls-files ls-tree rev-list blame cat-file grep check-ignore describe shortlog add commit") && !git_risky_args(W, s, m)
+  }
+  return 0
+}
+function readonly_mode(   g) {
+  for (g = 1; g <= SEG_N; g++) if (!readonly_seg(g)) { print 0; return }
+  print SEG_DEEP ? 0 : 1
+}
+
+# ---- local level: find remote invocations
+function local_seg(W, WK, m, hb, hk, depth,    i, c, j, str, h, u) {
+  WRAP_SHELL = 0
+  i = skip_wrappers(W, m, 1)
+  if (i > m) return
+  c = lc(bname(W[i]))
+  if (c == "ssh") { ssh_inv(W, m, i, hb, hk, depth); return }
+  if (c == "scp" || c == "rsync") { copy_inv(W, m, i, c); return }
+  if (c == "wp") {
+    for (j = i + 1; j <= m; j++) if (W[j] ~ /^@./ || W[j] ~ /^--ssh=/) { invocation("wp-cli", joinw(W, i, m), classify_wp(W, i + 1, m, hb, hk, i)); return }
+    return
+  }
+  if (isin(c, "mysql mariadb psql mongosh mongo redis-cli")) {
+    h = db_host(W, i, m)
+    if (!is_local_host(h)) invocation(c, joinw(W, i, m), classify_dbcli(W, i, m, "", hb, hk))
+    return
+  }
+  if (isin(c, "bash sh zsh dash ksh su")) {
+    str = shell_string(W, i, m, c == "su")
+    if (SHS_FOUND) walk(str, "local", "", "", depth + 1)
+    else if (!SHS_SCRIPT && (hk == "heredoc" || hk == "herestring")) walk(hb, "local", "", "", depth + 1)
+    return
+  }
+  if (c == "eval") { walk(joinw(W, i + 1, m), "local", "", "", depth + 1); return }
+  # Any other tool handed a remote database URI (Prisma, Drizzle, Knex, a script, …).
+  for (j = 1; j <= m; j++) {
+    u = W[j]; sub(/^[A-Za-z_][A-Za-z0-9_]*=/, "", u)
+    if (u ~ /^(mongodb(\+srv)?|redis|rediss|postgres(ql)?|mysql|mariadb|mssql|sqlserver):\/\//) {
+      split("", DBW); DBW[1] = "x"; DBW[2] = u; h = db_host(DBW, 1, 2)
+      if (!is_local_host(h)) { invocation("database", joinw(W, 1, m), res_d("opaque", "runs " joinw(W, i, i + 2) " against a remote database")); return }
+    }
+  }
+}
+# Options that can't run anything or point ssh at another machine or config file.
+function ssh_opt_ok(v,   k) {
+  k = lc(v); sub(/^[ \t]+/, "", k)
+  if (k ~ /[\n`$]/ || index(k, "\001")) return 0
+  if (k ~ /^userknownhostsfile[ \t]*[= \t][ \t]*\/dev\/null$/) return 1
+  if (!match(k, /^[a-z]+/)) return 0
+  return isin(substr(k, 1, RLENGTH), "batchmode connecttimeout connectionattempts stricthostkeychecking serveraliveinterval serveralivecountmax port user identityfile identitiesonly loglevel requesttty compression addressfamily passwordauthentication pubkeyauthentication kbdinteractiveauthentication preferredauthentications numberofpasswordprompts controlmaster controlpath controlpersist")
+}
+function ssh_inv(W, m, i, hb, hk, depth,    j, a, p, ch, host, rt, cls, tunnel, v, bad, extra) {
+  NSSH++
+  j = i + 1; tunnel = 0; bad = ""; extra = ""
+  while (j <= m) {
+    a = W[j]
+    if (a == "--") { j++; break }
+    if (a !~ /^-./) break
+    for (p = 2; p <= length(a); p++) {
+      ch = substr(a, p, 1)
+      if (index("LRDWNw", ch)) tunnel = 1
+      if (index("FEIO", ch)) bad = "-" ch   # another config file, a log file, a library, a control command
+      if (index("BbcDEeFIiJLlmOoPpQRSWw", ch)) {
+        v = (p < length(a)) ? substr(a, p + 1) : W[++j]
+        if (ch == "o" && !ssh_opt_ok(v)) bad = "-o " v
+        if (index("oJl", ch)) extra = extra " " v
+        break
+      }
+    }
+    j++
+  }
+  host = (j <= m) ? W[j] : ""
+  if (host == "") { CD = ""; invocation("ssh", "", "safe"); return }
+  rt = (j < m) ? joinw(W, j + 1, m) : ""
+  if (bad != "") cls = res_d("opaque", "ssh option " bad)
+  else if (tunnel) cls = res_d("opaque", "ssh tunnel / port forward to " host)
+  else if (rt == "" && (hk == "heredoc" || hk == "herestring")) cls = walk(hb, "remote", "", "", depth + 1)
+  else if (rt == "") cls = res_d("opaque", (hk == "file" ? "ssh " host " < script file" : "interactive ssh session on " host))
+  else cls = walk(rt, "remote", hb, hk, depth + 1)
+  invocation("ssh", host extra " " expand(rt) " " hb, cls)
+}
+function is_remote_spec(a) { return a ~ /^[^\/]*:/ && a !~ /^[a-z]+:\/\// }
+function copy_inv(W, m, i, c,    j, a, no, O, k, remote) {
+  no = 0; split("", O)
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (a ~ /^-/) {
+      if (c == "scp" && a ~ /^-[cDFiJloPSX]$/) j++
+      if (c == "rsync" && (a ~ /^-[eBfTM]$/ || a ~ /^--(exclude|include|rsh|filter|files-from|exclude-from|include-from|temp-dir|partial-dir|backup-dir|log-file|password-file|chmod|chown|rsync-path)$/)) j++
+      continue
+    }
+    O[++no] = a
+  }
+  if (no == 0) return
+  remote = 0
+  for (k = 1; k <= no; k++) if (is_remote_spec(O[k])) remote = 1
+  if (!remote) return
+  if (is_remote_spec(O[no])) invocation(c, joinw(W, i, m), res_d("write", c " upload to " O[no]))
+  else invocation(c, joinw(W, i, m), res_d("content", c " download from " O[1]))
+}
+function invocation(what, text, cls,    t, k, p, mk, prod, stg, pm, sm, tgt, d) {
+  t = lc(text); prod = 0; stg = 0; pm = ""; sm = ""
+  for (k = 1; k <= NM; k++) {
+    mk = MV[k]
+    while ((p = index(t, mk)) > 0) {
+      if (MC[k] == "production") { prod = 1; if (pm == "") pm = mk } else { stg = 1; if (sm == "") sm = mk }
+      t = substr(t, 1, p - 1) "\001" substr(t, p + length(mk))
+    }
+  }
+  tgt = prod ? "production" : (stg ? "staging" : "unknown")
+  if (cls == "safe") d = "none"
+  else if (tgt == "production" && (cls == "write" || cls == "opaque")) d = "deny"
+  else d = "ask"
+  if (DRANK[d] > DRANK[BEST]) { BEST = d; B_WHAT = what; B_TGT = tgt; B_MK = prod ? pm : sm; B_CLS = cls; B_DET = CD }
+}
+
+# ---- remote level: classify one simple command
+function remote_seg(W, WK, m, prev, hb, hk, out, depth,    i, j, c, c1) {
+  WRAP_SHELL = 0; WRAP_XARGS = 0
+  c1 = lc(bname(W[1]))
+  if (c1 == "printenv" || (c1 == "env" && skip_wrappers(W, m, 1) > m)) return res("content", W, 1, m)
+  if ((isin(c1, "export declare typeset") && (m == 1 || W[2] ~ /^-[a-z]*[px]/)) || (c1 == "set" && m == 1)) return res("content", W, 1, m)
+  i = skip_wrappers(W, m, 1)
+  if (i > m) return WRAP_SHELL ? shell_seg(W, m, i, hb, hk, depth, 1) : res_d("safe", "")
+  for (j = i; j <= m; j++) if (WK[j] == "x") return res_d("write", "command substitution in: " joinw(W, i, m))
+  if (out) return res_d("write", "output redirect: " joinw(W, i, m))
+  c = lc(bname(W[i]))
+  if (isin(c, NEUTRAL) || c == "[" || c == "[[") return res_d("safe", "")
+  if (isin(c, "bash sh zsh dash ksh su")) return shell_seg(W, m, i, hb, hk, depth, 0)
+  if (c == "eval") return walk(joinw(W, i + 1, m), "remote", "", "", depth + 1)
+  if (isin(c, SAFE_CMD)) return res("safe", W, i, m)
+  if (c == "find") {
+    for (j = i + 1; j <= m; j++) if (W[j] ~ FIND_WRITES) return res("write", W, i, m)
+    return res("safe", W, i, m)
+  }
+  if (isin(c, CONTENT_CMD)) {
+    if (content_writes(c, W, i, m)) return res("write", W, i, m)
+    # Filtering what came down the pipe, already judged, is safe; files of its own are not.
+    return res((prev == "|" && hk != "file" && !WRAP_XARGS && !reads_files(c, W, i, m)) ? "safe" : "content", W, i, m)
+  }
+  if (c == "git") return classify_git(W, i, m)
+  if (c == "wp" || c ~ /^wp-cli(\.phar)?$/) return classify_wp(W, i + 1, m, hb, hk, i)
+  if (c ~ /^php[0-9.]*(-cli)?$/) return classify_php(W, i, m, hb, hk)
+  if (c == "artisan") return classify_first(W, i + 1, m, i, ARTISAN_SAFE, ARTISAN_CONTENT)
+  if (c == "craft") return classify_first(W, i + 1, m, i, CRAFT_SAFE, "")
+  if (c == "eecli.php") return classify_first(W, i + 1, m, i, EE_SAFE, "")
+  if (c == "drush") return classify_first(W, i + 1, m, i, DRUSH_SAFE, DRUSH_CONTENT)
+  if (c == "composer" || c == "composer.phar") return classify_composer(W, i, m)
+  if (isin(c, "npm pnpm yarn bun")) {
+    for (j = i + 1; j <= m; j++) if (W[j] == "fix" || W[j] == "--fix") return res("write", W, i, m)
+    return classify_first(W, i + 1, m, i, NPM_SAFE, "")
+  }
+  if (isin(c, "node deno python python3 ruby perl java go rustc cargo nginx apache2 httpd mysql_config")) {
+    for (j = i + 1; j <= m; j++) if (!isin(W[j], "-v -V --version version -t -T")) return res("write", W, i, m)
+    return res("safe", W, i, m)
+  }
+  if (c == "systemctl") return classify_first(W, i + 1, m, i, "status is-active is-enabled is-failed list-units list-timers list-unit-files show cat", "")
+  if (c == "service") return res((W[i + 2] == "status" || W[i + 1] == "--status-all") ? "safe" : "write", W, i, m)
+  if (isin(c, "docker podman docker-compose")) return classify_docker(W, i, m, c)
+  if (c == "curl" || c == "wget") return classify_http(W, i, m, c)
+  if (isin(c, "mysql mariadb psql mongosh mongo redis-cli")) return classify_dbcli(W, i, m, prev, hb, hk)
+  if (isin(c, "mysqldump mariadb-dump pg_dump pg_dumpall mongodump mongoexport")) return res("content", W, i, m)
+  if (c == "crontab") { for (j = i + 1; j <= m; j++) if (W[j] == "-l") return res("content", W, i, m); return res("write", W, i, m) }
+  if (c == "sanity" || c == "strapi") return classify_first(W, i + 1, m, i, JSCMS_SAFE, "")
+  return res("write", W, i, m)
+}
+function shell_seg(W, m, i, hb, hk, depth, wrapped,   str) {
+  if (!wrapped) {
+    str = shell_string(W, i, m, lc(bname(W[i])) == "su")
+    if (SHS_FOUND) return walk(str, "remote", hb, hk, depth + 1)
+    if (SHS_SCRIPT) return res_d("opaque", "runs a script file the guard cannot inspect: " joinw(W, i, m))
+  }
+  if (hk == "heredoc" || hk == "herestring") return walk(hb, "remote", "", "", depth + 1)
+  return res_d("opaque", "shell reading commands from " (hk == "file" ? "a file" : "an interactive session"))
+}
+# First positional argument (after options) looked up in a safe list, then a content list.
+# -v, -h and the like don't settle it: `artisan -v migrate` is verbose, not a version check.
+function classify_first(W, j, m, ci, safe, content,   a) {
+  for (; j <= m; j++) {
+    a = W[j]
+    if (a ~ /^-/) continue
+    a = lc(a)
+    if (a == "help" || isin(a, safe)) return res("safe", W, ci, m)
+    if (content != "" && isin(a, content)) return res("content", W, ci, m)
+    return res("write", W, ci, m)
+  }
+  return res("safe", W, ci, m)
+}
+function classify_git(W, i, m,   j, s, a, b, k) {
+  j = git_subcommand(W, i, m)
+  if (GIT_RISK || (j <= m && git_risky_args(W, j, m))) return res("write", W, i, m)
+  if (j > m) return res("safe", W, i, m)
+  s = lc(W[j])
+  # Output that holds file contents. A diff or show that only lists files or counts doesn't.
+  a = 0; b = 0
+  for (k = j + 1; k <= m && W[k] != "--"; k++) {
+    if (W[k] ~ /^(-p|-u|-c|-m|--cc|--dd|--pat.*|-U.*|--unified.*|-L.*|--binary|--word-diff.*|--color-words.*|--remerge-diff|--diff-merges.*)$/) a = 1
+    if (W[k] ~ /^--(stat|shortstat|numstat|dirstat|summary|name-only|name-status|quiet)(=.*)?$/) b = 1
+  }
+  if (isin(s, "cat-file blame grep")) return res("content", W, i, m)
+  if (s == "diff" || s == "show") return res((b && !a) ? "safe" : "content", W, i, m)
+  if (a && isin(s, "log whatchanged stash reflog")) return res("content", W, i, m)
+  if (isin(s, "status log rev-parse describe ls-files ls-tree shortlog rev-list merge-base fetch whatchanged count-objects version help")) return res("safe", W, i, m)
+  if (s == "branch") {
+    for (k = j + 1; k <= m; k++) {
+      a = W[k]
+      if (isin(a, "-d -D -m -M -c -C -f -u --delete --move --copy --force --set-upstream-to --unset-upstream --edit-description")) return res("write", W, i, m)
+      if (isin(a, "--contains --no-contains --merged --no-merged --points-at --sort --format")) { k++; continue }
+      if (a !~ /^-/) return res("write", W, i, m)
+    }
+    return res("safe", W, i, m)
+  }
+  if (s == "tag") {
+    if (j == m) return res("safe", W, i, m)
+    for (k = j + 1; k <= m; k++) if (isin(W[k], "-d -a -s -f -m -F -u --delete --annotate --sign --force")) return res("write", W, i, m)
+    for (k = j + 1; k <= m; k++) if (isin(W[k], "-l --list")) return res("safe", W, i, m)
+    return res("write", W, i, m)
+  }
+  if (s == "stash" || s == "worktree") return res(isin(lc(W[j + 1]), "list show") ? "safe" : "write", W, i, m)
+  if (s == "reflog") { for (k = j + 1; k <= m; k++) if (isin(W[k], "expire delete")) return res("write", W, i, m); return res("safe", W, i, m) }
+  if (s == "remote") { if (j == m) return res("safe", W, i, m); return res(isin(W[j + 1], "-v --verbose show get-url") ? "content" : "write", W, i, m) }
+  if (s == "config") { for (k = j + 1; k <= m; k++) if (W[k] ~ /^--(get|get-all|get-regexp|get-urlmatch|list|show-origin)$/ || W[k] == "-l") return res("content", W, i, m); return res("write", W, i, m) }
+  return res("write", W, i, m)
+}
+function classify_wp(W, j, m, hb, hk, ci,   k, a, np, P, k2, k3, sql) {
+  # P[1..3] start as "" — gawk 5.2 double-frees an unset element passed to a function.
+  np = 0; split("", P); P[1] = ""; P[2] = ""; P[3] = ""; sql = ""
+  for (k = j; k <= m; k++) {
+    a = W[k]
+    if (a ~ /^--(require|exec)/) return res("write", W, ci, m)
+    if (a ~ /^-/ || a ~ /^@/ || np >= 3) continue
+    np++; P[np] = lc(a)
+    if (np == 3) sql = a
+  }
+  if (np == 0 || P[1] == "help") return res("safe", W, ci, m)
+  if (P[1] == "db" && P[2] == "query") {
+    if (sql != "") return classify_sql(sql, W, ci, m)
+    if (hk == "heredoc" || hk == "herestring") return classify_sql(hb, W, ci, m)
+    return res_d("opaque", "wp db query reading SQL from " (hk == "file" ? "a file" : "stdin"))
+  }
+  if (isin(P[1], "eval eval-file shell")) return res("write", W, ci, m)
+  if (isin(P[1], WP_WRITE) || isin(P[2], WP_WRITE) || isin(P[3], WP_WRITE)) return res("write", W, ci, m)
+  k2 = P[1] " " P[2]; k3 = k2 " " P[3]
+  if (index(WP_SAFE, "|" k3 "|") || index(WP_SAFE, "|" k2 "|")) return res("safe", W, ci, m)
+  if (index(WP_CONTENT, "|" k3 "|") || index(WP_CONTENT, "|" k2 "|") || P[1] == "wc") return res("content", W, ci, m)
+  return res("write", W, ci, m)
+}
+function classify_php(W, i, m, hb, hk,   j, a, b) {
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (isin(a, "-l --syntax-check")) return res("safe", W, i, m)
+    if (isin(a, "-v --version -m --modules --ini")) { if (j == m) return res("safe", W, i, m); continue }
+    if (a == "-i" || a == "--info") return res("content", W, i, m)
+    if (a ~ /^-(r|a|B|R|E|F|S|t)/ || a ~ /^--(run|interactive|server)/) return res("write", W, i, m)
+    if (a ~ /^-[dcz]$/) { j++; continue }
+    if (a == "-f") { j++; break }
+    if (a ~ /^-/) continue
+    break
+  }
+  if (j > m) return res("write", W, i, m)
+  b = lc(bname(W[j]))
+  if (b ~ /^wp(-cli(\.phar)?)?$/) return classify_wp(W, j + 1, m, hb, hk, i)
+  if (b == "artisan") return classify_first(W, j + 1, m, i, ARTISAN_SAFE, ARTISAN_CONTENT)
+  if (b == "craft") return classify_first(W, j + 1, m, i, CRAFT_SAFE, "")
+  if (b == "eecli.php") return classify_first(W, j + 1, m, i, EE_SAFE, "")
+  if (b == "composer" || b == "composer.phar") return classify_composer(W, j, m)
+  return res("write", W, i, m)
+}
+function classify_composer(W, i, m,   j, a, np) {
+  np = 0
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (a ~ /^-/) continue
+    a = lc(a)
+    if (isin(a, "show info outdated validate diagnose licenses why depends why-not prohibits audit check-platform-reqs status fund search suggests list help")) return res("safe", W, i, m)
+    if (a == "config") return res("content", W, i, m)
+    return res("write", W, i, m)
+  }
+  return res("safe", W, i, m)
+}
+function classify_docker(W, i, m, c,   j, a, s) {
+  s = ""
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (a ~ /^-/) continue
+    a = lc(a)
+    if (s == "" && a == "compose" && c != "docker-compose") { s = "compose"; continue }
+    if (isin(a, "ps images version info top port ls stats")) return res("safe", W, i, m)
+    if (isin(a, "logs inspect config")) return res("content", W, i, m)
+    return res("write", W, i, m)
+  }
+  return res("safe", W, i, m)
+}
+function classify_http(W, i, m, c,   j, k, a, ch, v, body, out, vals) {
+  # Short options run together (-sXDELETE), so they are read letter by letter; these take a value.
+  vals = (c == "curl") ? "AbcCdDeEFHKmoPQrtTuUwxXyYz" : "aABDeiIlOoPQRtTUwX"
+  body = 1; out = 0
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (a !~ /^-./) continue
+    if (a ~ /^--/) {
+      if (a ~ /^--(data|form|upload-file|json|post-data|post-file|body-data|body-file|method|config|quote|prequote|postquote|cookie-jar|dump-header|trace|stderr|libcurl|etag-save|remote-name|output-dir|execute|input-file|append-output|save-cookies)/) return res("write", W, i, m)
+      if (a == "--request") { if (!isin(lc(W[++j]), "get head")) return res("write", W, i, m) }
+      else if (a == "--head" || a == "--spider") body = 0
+      else if (a ~ /^--output(-document|-file)?(=|$)/) {
+        v = (a ~ /=/) ? substr(a, index(a, "=") + 1) : W[++j]
+        if (v == "/dev/null") { if (a !~ /^--output-file/) body = 0 }
+        else if (v == "-") out = 1
+        else return res("write", W, i, m)
+      }
+      continue
+    }
+    for (k = 2; k <= length(a); k++) {
+      ch = substr(a, k, 1)
+      if (c == "wget" && ch == "n") { k++; continue }   # -nv, -nc, -nd, …
+      if (index("dFT", ch) || (c == "curl" && index("OKQ", ch)) || (c == "wget" && index("ei", ch))) return res("write", W, i, m)
+      if (ch == "I" && c == "curl") body = 0
+      if (!index(vals, ch)) continue
+      v = (k < length(a)) ? substr(a, k + 1) : W[++j]
+      if (ch == "X" && !isin(lc(v), "get head")) return res("write", W, i, m)
+      if (index(c == "curl" ? "ocD" : "Ooa", ch)) {
+        if (v == "/dev/null") { if (ch == (c == "curl" ? "o" : "O")) body = 0 }
+        else if (v == "-") { if (ch == "O") out = 1 }
+        else return res("write", W, i, m)
+      }
+      break
+    }
+  }
+  if (c == "wget" && body) return res(out ? "content" : "write", W, i, m)
+  return res(body ? "content" : "safe", W, i, m)
+}
+function classify_dbcli(W, i, m, prev, hb, hk,   c, j, a, q, found) {
+  c = lc(bname(W[i])); q = ""; found = 0
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (c == "psql") {
+      if (a == "-c" || a == "--command") { q = q ";" W[j + 1]; found = 1; j++; continue }
+      if (a ~ /^--command=/) { q = q ";" substr(a, 11); found = 1; continue }
+      if (a == "-f" || a ~ /^--file/) return res_d("opaque", "psql running a SQL file")
+    } else if (c == "mongosh" || c == "mongo") {
+      if (a == "--eval") { return classify_mongo(W[j + 1], W, i, m) }
+      if (a ~ /\.js$/) return res_d("opaque", c " running a script file")
+    } else if (c == "redis-cli") {
+      if (a ~ /^-[hpanu]$/ || a ~ /^--(user|pass|tls|cacert)$/) { j++; continue }
+      if (a ~ /^-/ || a ~ /^redis/) continue
+      a = lc(a)
+      if (isin(a, "ping info dbsize ttl pttl type exists strlen llen scard zcard hlen memory latency slowlog client time lastsave role config")) return res(a == "config" ? "content" : "safe", W, i, m)
+      if (isin(a, "get mget hget hgetall hmget lrange smembers zrange keys scan hscan sscan zscan getrange monitor")) return res("content", W, i, m)
+      return res("write", W, i, m)
+    } else {
+      if (a == "-e" || a == "--execute") { q = q ";" W[j + 1]; found = 1; j++; continue }
+      if (a ~ /^--execute=/) { q = q ";" substr(a, 11); found = 1; continue }
+      if (a ~ /^-e./) { q = q ";" substr(a, 3); found = 1; continue }
+    }
+  }
+  if (found) return classify_sql(q, W, i, m)
+  if (c == "mongosh" || c == "mongo") {
+    if (hk == "heredoc" || hk == "herestring") return classify_mongo(hb, W, i, m)
+    return res_d("opaque", "interactive " c " session")
+  }
+  if (c == "redis-cli") return res_d("opaque", "interactive redis-cli session")
+  if (hk == "heredoc" || hk == "herestring") return classify_sql(hb, W, i, m)
+  if (hk == "file" || prev == "|") return res_d("opaque", c " reading SQL from a file or pipe")
+  return res_d("opaque", "interactive " c " session")
+}
+function classify_sql(sql, W, i, m,   t, n, S, k, st, all) {
+  t = lc(sql)
+  gsub(Q1 "[^" Q1 "]*" Q1, "''", t); gsub(/"[^"]*"/, "\"\"", t)
+  gsub(/\/\*[^*]*\*+([^\/*][^*]*\*+)*\//, " ", t); gsub(/--[^\n]*/, " ", t); gsub(/[\n\t\r]/, " ", t)
+  if (t ~ SQL_WRITE) return res_d("write", "SQL: " sql)
+  n = split(t, S, ";"); all = 1
+  for (k = 1; k <= n; k++) {
+    st = S[k]; sub(/^ +/, "", st); sub(/ +$/, "", st)
+    if (st == "") continue
+    if (st !~ SQL_SAFE) all = 0
+  }
+  return res_d(all ? "safe" : "content", "SQL: " sql)
+}
+function classify_mongo(js, W, i, m,   t) {
+  t = lc(js)
+  if (t ~ /(insert|update|delete|remove|replace|drop|create|rename|bulkwrite|findandmodify|findoneand|save|shutdown|grant|revoke|runcommand|eval|adminc)/) return res_d("write", "mongo: " js)
+  if (t ~ /^[ ;]*((db\.)?[a-z0-9_.]*(count|countdocuments|estimateddocumentcount|stats|getcollectionnames|listcollections|version|serverstatus|hostinfo)\(\)?[^;]*[ ;]*)+$/ || t ~ /^[ ;]*show (dbs|collections|databases)[ ;]*$/) return res_d("safe", "mongo: " js)
+  return res_d("content", "mongo: " js)
+}
+
+{ S = S (NR > 1 ? "\n" : "") $0 }
+END {
+  Q1 = sprintf("%c", 39)
+  RANK["safe"] = 0; RANK["content"] = 1; RANK["write"] = 2; RANK["opaque"] = 3
+  DRANK["none"] = 0; DRANK["ask"] = 1; DRANK["deny"] = 2
+  NEUTRAL = "cd pushd popd true false exit : sleep echo printf test umask wait shopt set export unset alias local readonly return"
+  SAFE_CMD = "ls ll pwd whoami id groups hostname uptime date df du free uname which type whereis stat file wc readlink realpath basename dirname nproc lscpu lsb_release md5sum sha1sum sha224sum sha256sum sha384sum sha512sum shasum b2sum cksum tty locale getconf"
+  CONTENT_CMD = "cat head tail less more grep egrep fgrep zgrep zcat bzcat xzcat rg ag ack awk gawk mawk sed cut sort uniq strings xxd od hexdump tac nl jq yq diff cmp base64 column fold fmt tr paste join comm journalctl dmesg last lastlog who w ps pgrep top htop lsof netstat ss history"
+  READONLY_CMD = "cd pushd popd pwd true false exit : sleep echo printf test wait return for select case esac in done fi } break continue type tree shellcheck md5"
+  FIND_WRITES = "^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$"
+  WP_WRITE = "add update delete set create remove patch reset flush activate deactivate install uninstall toggle run import export generate regenerate clean optimize repair replace search-replace migrate push pull rename edit save enable disable dismiss destroy spam unspam trash untrash approve unapprove recount assign revoke grant upgrade update-db convert empty duplicate move scaffold truncate prune reset-password"
+  WP_SAFE = "|core version|core is-installed|core verify-checksums|core check-update|plugin list|plugin status|plugin is-active|plugin is-installed|plugin path|plugin get|plugin verify-checksums|plugin search|theme list|theme status|theme is-active|theme is-installed|theme path|theme get|theme search|cli version|cli info|cli check-update|cli alias list|cli has-command|cron event list|cron schedule list|cron test|site list|rewrite list|language core list|language core is-installed|language plugin list|language plugin is-installed|language theme list|role list|role exists|cap list|sidebar list|widget list|menu list|menu location list|post-type list|post-type get|taxonomy list|taxonomy get|maintenance-mode status|maintenance-mode is-active|db size|db tables|db check|db prefix|db columns|cache type|package list|package path|super-admin list|config path|config has|config is-true|"
+  WP_CONTENT = "|option get|option list|option pluck|config get|config list|user list|user get|user meta|user session list|user list-caps|post list|post get|post meta|post term list|term list|term get|term meta|comment list|comment get|comment meta|transient get|transient list|db search|site option|network meta|menu item list|cache get|user application-password list|"
+  ARTISAN_SAFE = "list about help env route:list migrate:status schedule:list event:list"
+  ARTISAN_CONTENT = "config:show model:show"
+  CRAFT_SAFE = "help migrate/history project-config/diff queue/info plugin/list update/info"
+  EE_SAFE = "list help"
+  DRUSH_SAFE = "status st core:status version updatedb:status updbst pm:list pml watchdog:list"
+  DRUSH_CONTENT = "config:get cget sql:query sqlq php:eval ev state:get"
+  NPM_SAFE = "ls list ll outdated view info why explain doctor audit version"
+  JSCMS_SAFE = "versions version help debug projects dataset documents"
+  SQL_WRITE = "(^|[^a-z0-9_])(insert|update|delete|drop|alter|truncate|create|grant|revoke|merge|replace[ ]+into|rename|call|load|handler|lock|flush|kill|optimize|repair|purge|reset|shutdown|install|uninstall|prepare|execute|do|set[ ]+(global|persist|password|session)|into[ ]+(outfile|dumpfile)|copy)([^a-z0-9_]|$)"
+  SQL_SAFE = "^(show|describe|desc|explain|use|select[ ]+(count[ ]*\\(|database[ ]*\\([ ]*\\)|version[ ]*\\([ ]*\\)|@@|now[ ]*\\(|current_user|user[ ]*\\(|connection_id|1$|1[ ]))"
+  NM = 0
+  nr = split(ENVIRON["RG_MARKERS"], R, "\n")
+  for (k = 1; k <= nr; k++) { if (R[k] == "") continue; p = index(R[k], "\t"); NM++; MC[NM] = substr(R[k], 1, p - 1); MV[NM] = substr(R[k], p + 1) }
+  for (a = 1; a <= NM; a++) for (b = a + 1; b <= NM; b++) if (length(MV[b]) > length(MV[a])) { t = MV[a]; MV[a] = MV[b]; MV[b] = t; t = MC[a]; MC[a] = MC[b]; MC[b] = t }
+  BEST = "none"; NSSH = 0; NSUBS = 0
+  gsub(/\r/, "", S)
+  mode = ENVIRON["GW_MODE"]
+  if (mode != "remote") {
+    SEG_N = 0; SEG_DEEP = 0; WRAP_XARGS = 0
+    VARS["HOME"] = ENVIRON["HOME"]; VARS["PWD"] = ENVIRON["GW_CWD"]
+    if (ENVIRON["CLAUDE_PROJECT_DIR"] != "") VARS["CLAUDE_PROJECT_DIR"] = ENVIRON["CLAUDE_PROJECT_DIR"]
+    collect(S, 0)
+    if (mode == "ignore") ignore_mode(); else if (mode == "commit") commit_mode(); else readonly_mode()
+    exit
+  }
+  walk(S, "local", "", "", 0)
+  printf "%s\037%s\037%s\037%s\037%s\037%s\037%d\n", BEST, B_WHAT, B_TGT, B_MK, B_CLS, clip(B_DET), NSSH
+}
+AWK
+guard_awk() { GW_MODE="$1" LC_ALL=C awk "$GUARD_AWK" 2>/dev/null; }
 
 # strip_data_heredocs — drop the bodies of quoted heredocs (<<'EOF', <<"EOF") that cat or tee
 # writes to a file. The shell doesn't expand a quoted heredoc and cat/tee don't run it, so its
@@ -1091,10 +2316,31 @@ while [[ "$_bw_rest" =~ $_bw_re ]]; do
   _bw_rest="${_bw_rest#*"${BASH_REMATCH[0]}"}"
 done
 
+# find_excluded_only <token> <command text> — true when every mention of the token is a path
+# find leaves out (-not -path X, ! -path X). Judged per segment, so the same words after another
+# command, inside \( … \) or negated twice don't count.
+find_excluded_only() {
+  local tok="$1" rest="$2" seg out="" neg q star find_re='^[[:space:]]*(sudo[[:space:]]+)?find[[:space:]]'
+  [[ "$rest" == *"$tok"* && "$rest" =~ (-not|!)[[:space:]]+-path ]] || return 1
+  rest="$(printf '%s' "${rest//\\\*/*}" | tr '\n;&|()`<>' ';;;;;;;;;' | tr -s '[:space:]' ' ')"
+  while IFS= read -r -d ';' seg; do
+    if [[ "$seg" =~ $find_re ]]; then
+      seg="$seg "
+      for neg in '-not' '\!' '!'; do for q in '' "'" '"'; do for star in '' '*'; do
+        seg="${seg//" $neg -path $q$tok$star$q "/ __excluded__ }"
+      done; done; done
+      [[ "$seg" =~ (-not|!)[[:space:]]__excluded__ ]] && return 1
+    fi
+    out+="$seg;"
+  done <<< "$rest;"
+  [[ "$out" != *"$tok"* ]]
+}
+
 # excluded_only <token> <command text> — true when every mention of the token is the value
 # of a search exclusion (grep --exclude=/--exclude-dir=, rg -g/--glob/--iglob '!…'): the
 # command never opens that file, so neither the name check nor the content scan applies.
 excluded_only() {
+  find_excluded_only "$1" "$2" && return 0
   local tok="$1" rest="$2" flag q search_re='(^|[;&|(`[:space:]])(grep|egrep|fgrep|zgrep|rg|ag|ack)([[:space:]]|$)'
   # Only for a search tool that honours these flags, and never once "--" ends the options
   # (after it, "--exclude=x" is just a file name).
@@ -1170,10 +2416,61 @@ while [[ "$lc_paths" =~ $_pat_re ]] && (( _guard++ < 20 )); do
   lc_paths="${lc_paths/"$_full"/"$_new"}"
 done
 
+# --- Commits: nothing secret goes into git history ---------------------------
+US=$'\037'
+check_commit() {
+  m "${S}${G}commit([[:space:]]|$)" || return 0
+  _dir="$(json_field .cwd)"; _dir="${_dir:-${CLAUDE_PROJECT_DIR:-$PWD}}"
+  # What the same command stages first isn't in the index yet, so it is worked out here.
+  _recs="$(printf '%s' "$cmd" | GW_CWD="$_dir" guard_awk commit)"
+  _cdre='(^|[;&|(])[[:space:]]*cd[[:space:]]+([^;&|()[:space:]]+)'
+  if [[ "$cmd" =~ $_cdre ]]; then
+    _d="${BASH_REMATCH[2]//[\"\']/}"; case "$_d" in "~"*) _d="$HOME${_d#\~}" ;; esac
+    case "$_d" in /*) _dir="$_d" ;; *) _dir="$_dir/$_d" ;; esac
+  fi
+  if [[ "$cmd" =~ git[[:space:]]+-C[[:space:]]+([^[:space:];&|]+) ]]; then
+    _d="${BASH_REMATCH[1]//[\"\']/}"; case "$_d" in /*) _dir="$_d" ;; *) _dir="$_dir/$_d" ;; esac
+  fi
+  _all=0
+  m "commit([[:space:]]+[^;&|]*)?[[:space:]](-[b-z]*a[a-z]*|--all)([[:space:]]|$)" && _all=1
+  COMMIT_DECISION=""
+  _adds="$(grep "^add$US" <<< "$_recs")"
+  _commits="$(grep "^commit$US" <<< "$_recs")"
+  if [[ -z "$_commits" ]]; then
+    # A commit the parser couldn't place: check the folder found above, and everything in it
+    # when the command also stages something.
+    _commits="commit$US$_dir$US$_all"
+    m "${S}${G}(add|stage|update-index)([[:space:]]|$)" && _adds="add$US$_dir$US-A$US:/"
+  fi
+  while IFS="$US" read -r _ _cdir _call; do
+    [[ "$_all" == 1 ]] && _call=1
+    commit_check "$_cdir" "$_call" "$_adds"
+    [[ -n "$COMMIT_DECISION" ]] && decide "$COMMIT_DECISION" "$COMMIT_REASON"
+  done <<< "$_commits"
+}
+
+# Naming a secret file in an ignore file (echo .env >> .gitignore) or looking it up there
+# (grep .env .gitignore) doesn't read it. IGN_REST is the command without those mentions, one
+# segment per line; a name still in it is used some other way.
+IGNORE_FILE='(^|[[:space:]/;&|"'"'"'])\.(git|docker|prettier|eslint|npm|stylelint)?ignore([[:space:];&|)"'"'"']|$)|\.gitattributes'
+IGN_REST="" IGN_EDITS="" ign_edit=""
+if m "$IGNORE_FILE"; then
+  _ign="$(printf '%s' "$cmd" | guard_awk ignore)"
+  if [[ "$_ign" == *$'\037'* ]]; then
+    IGN_EDITS="$(lower "${_ign%%$'\037'*}")"
+    IGN_REST="$(lower "${_ign#*$'\037'}") "
+  fi
+fi
+
 secret=""
 while IFS= read -r tok; do
   [[ -n "$tok" ]] || continue
   if is_secret_path "$tok"; then
+    if [[ -n "$IGN_REST" && "$IGN_REST" != *"$tok"* ]]; then
+      [[ "$IGN_EDITS" == *"$tok"* ]] && ign_edit="$tok"
+      STAGE_ONLY_TOKS+="$tok "
+      continue
+    fi
     # json.dump(…) in `python3 -c "…"`: a method call, not a file. Only a dotted identifier
     # (no leading dot, no slash), only called, and only inside an interpreter's inline code:
     # under zsh `cat .env(N)` is a glob qualifier, a real read.
@@ -1226,21 +2523,32 @@ EOF
 
 READ_VERBS="${S}(cat|zcat|gzcat|bzcat|xzcat|zless|zmore|zgrep|gunzip|unzip|less|more|head|tail|bat|batcat|nl|tac|strings|xxd|od|hexdump|base64|source|\.|grep|egrep|fgrep|rg|ag|ack|awk|gawk|sed|cut|sort|uniq|diff|cmp|jq|yq|cp|scp|rsync|curl|wget|nc|ncat|openssl|gpg|vi|vim|nvim|nano|emacs|code|open|pbcopy|xclip|python|python3|node|deno|php|ruby|perl|export|dotenv|tee|zip|tar|echo|printf|eval|read)([[:space:]]|$)"
 
+if [[ -z "$secret" && -n "$ign_edit" ]]; then
+  decide ask "This command touches an ignore file and references '${ign_edit}'. Confirm it does not expose secret values."
+fi
+
 if [[ -n "$secret" ]]; then
-  IGNORE_FILE='(^|[[:space:]/;&|])\.(git|docker|prettier|eslint|npm|stylelint)?ignore([[:space:];&|]|$)|\.gitattributes'
   TEMPLATE_COPY="${S}cp[[:space:]]+(-[a-z]+[[:space:]]+)*[^[:space:]]*\.(example|sample|template|dist)[[:space:]]+[^[:space:]]*\.env[^[:space:];&|]*[[:space:]]*($|[;&|])"
   EXISTENCE_ONLY="${S}(ls|test|\[|stat|file|touch|chmod|chown)([[:space:]]|$)"
 
-  if m "$IGNORE_FILE"; then
-    m "$READ_VERBS" && ! m "${S}(echo|printf|grep|cat)([[:space:]]|$)" \
-      && decide ask "This command touches an ignore file and references '${secret}'. Confirm it does not expose secret values."
-  elif m "$TEMPLATE_COPY"; then
+  # With an ignore file in the command, judge only the segments that use the name, unless a
+  # variable, a substitution or xargs could carry it into another one.
+  _ref="$lc"
+  if [[ -n "$IGN_REST" ]]; then
+    _ref="$IGN_REST"
+    [[ "$IGN_REST" =~ [\$\`]|(^|[^a-z])xargs ]] || _ref="$(grep -F -e "$secret" <<< "$IGN_REST")"
+    _ref="${_ref//$'\n'/;}"
+  fi
+  ref_m() { [[ "$_ref" =~ $1 ]]; }
+
+  if ref_m "$TEMPLATE_COPY"; then
     decide ask "This copies a template over '${secret}' and would overwrite existing secrets. Confirm it is intended."
-  elif m "$READ_VERBS"; then
+  elif ref_m "$READ_VERBS"; then
     decide deny "Blocked by ai-config safety guard: '${secret}' $SECRET_REASON"
-  elif m "$EXISTENCE_ONLY" && ! m '[|>]|\$\(|`'; then
+  elif ref_m "$EXISTENCE_ONLY" && ! ref_m '[|>]|\$\(|`'; then
     :
   else
+    check_commit   # staging it and committing at once is denied, not asked about
     decide ask "This command references '${secret}', which may contain secrets. Confirm it will not read or expose secret values."
   fi
 fi
@@ -1539,23 +2847,7 @@ if m "${S}(grep|egrep|fgrep|zgrep|rg|ag|ack)([[:space:]]|$)" && command -v pytho
   done < <(python3 -I -c "$SEARCH_PY" "$cmd" "$_cwd" 2>/dev/null)
 fi
 
-# --- Commits: nothing secret goes into git history ---------------------------
-if m "${S}${G}commit([[:space:]]|$)"; then
-  _dir="$(json_field .cwd)"; _dir="${_dir:-${CLAUDE_PROJECT_DIR:-$PWD}}"
-  _cdre='(^|[;&|(])[[:space:]]*cd[[:space:]]+([^;&|()[:space:]]+)'
-  if [[ "$cmd" =~ $_cdre ]]; then
-    _d="${BASH_REMATCH[2]//[\"\']/}"; case "$_d" in "~"*) _d="$HOME${_d#\~}" ;; esac
-    case "$_d" in /*) _dir="$_d" ;; *) _dir="$_dir/$_d" ;; esac
-  fi
-  if [[ "$cmd" =~ git[[:space:]]+-C[[:space:]]+([^[:space:];&|]+) ]]; then
-    _d="${BASH_REMATCH[1]//[\"\']/}"; case "$_d" in /*) _dir="$_d" ;; *) _dir="$_dir/$_d" ;; esac
-  fi
-  _all=0
-  m "commit([[:space:]]+[^;&|]*)?[[:space:]](-[b-z]*a[a-z]*|--all)([[:space:]]|$)" && _all=1
-  COMMIT_DECISION=""
-  commit_verdict "$_dir" "$_all"
-  [[ -n "$COMMIT_DECISION" ]] && decide "$COMMIT_DECISION" "$COMMIT_REASON"
-fi
+check_commit
 
 # --- Local database queries that return personal data ------------------------
 # Local CMS databases are often copies of production. A query that returns names, emails or
@@ -1688,602 +2980,10 @@ for _pol in ${CLAUDE_PROJECT_DIR:+"$CLAUDE_PROJECT_DIR/ai-config.conf"} "${BASH_
   break
 done
 
-read -r -d '' REMOTE_AWK <<'AWK'
-function lc(s) { return tolower(s) }
-function bname(p,   n, P) { n = split(p, P, "/"); return n ? P[n] : p }
-function joinw(W, a, b,   s, k) { s = ""; for (k = a; k <= b; k++) s = s (k > a ? " " : "") W[k]; return s }
-function clip(s) { gsub(/[\t\n\r"\\\001\037]/, " ", s); gsub(/  +/, " ", s); return length(s) > 80 ? substr(s, 1, 77) "..." : s }
-function res(c, W, i, m,   e) { e = i + 3; if (e > m) e = m; CD = clip(joinw(W, i, e)); return c }
-function res_d(c, d) { CD = clip(d); return c }
-function isin(w, list) { return index(" " list " ", " " w " ") > 0 }
-
-# ---- tokenizer: words (quotes removed), control operators, redirections, heredoc bodies
-function emit(T, K, n, w, x) {
-  n++; T[n] = w; K[n] = x ? "x" : "w"
-  if (EXPECT_DELIM) { HDN++; HDI[HDN] = EXPECT_DELIM; HDD[HDN] = w; HDS[HDN] = EXPECT_STRIP; EXPECT_DELIM = 0 }
-  return n
-}
-function subst_end(s, i, len,   j, d, c) {
-  if (substr(s, i, 1) == "`") { j = index(substr(s, i + 1), "`"); return j ? i + j : len }
-  d = 0
-  for (j = i + 1; j <= len; j++) { c = substr(s, j, 1); if (c == "(") d++; else if (c == ")") { d--; if (d == 0) return j } }
-  return len
-}
-function subst_inner(s, i, e) { return substr(s, i, 1) == "`" ? substr(s, i + 1, e - i - 1) : substr(s, i + 2, e - i - 2) }
-function tokenize(s, T, K, B,    n, i, len, c, c2, c3, w, inw, x, j, e, k, line, test, body, op) {
-  n = 0; len = length(s); w = ""; inw = 0; x = 0; HDN = 0; EXPECT_DELIM = 0
-  i = 1
-  while (i <= len) {
-    c = substr(s, i, 1)
-    if (c == Q1) {
-      j = index(substr(s, i + 1), Q1)
-      if (j == 0) { w = w substr(s, i + 1); inw = 1; break }
-      w = w substr(s, i + 1, j - 1); i += j + 1; inw = 1; continue
-    }
-    if (c == "\"") {
-      inw = 1; i++
-      while (i <= len) {
-        c = substr(s, i, 1)
-        if (c == "\\") {
-          c2 = substr(s, i + 1, 1)
-          if (c2 == "\n") { i += 2; continue }
-          if (index("\"\\$`", c2)) { w = w c2; i += 2; continue }
-          w = w c; i++; continue
-        }
-        if (c == "\"") { i++; break }
-        if (c == "`" || (c == "$" && substr(s, i + 1, 1) == "(")) {
-          e = subst_end(s, i, len); SUBS[++NSUBS] = subst_inner(s, i, e)
-          w = w substr(s, i, e - i + 1); x = 1; i = e + 1; continue
-        }
-        w = w c; i++
-      }
-      continue
-    }
-    if (c == "\\") { c2 = substr(s, i + 1, 1); if (c2 != "\n") { w = w c2; inw = 1 }; i += 2; continue }
-    if (c == "`" || (c == "$" && substr(s, i + 1, 1) == "(")) {
-      e = subst_end(s, i, len); SUBS[++NSUBS] = subst_inner(s, i, e)
-      w = w substr(s, i, e - i + 1); x = 1; inw = 1; i = e + 1; continue
-    }
-    if (c == "$" && substr(s, i + 1, 1) == "{") {
-      j = index(substr(s, i), "}"); if (j == 0) j = len - i + 1
-      w = w substr(s, i, j); inw = 1; i += j; continue
-    }
-    if (c == "#" && !inw) { j = index(substr(s, i), "\n"); if (j == 0) break; i += j - 1; continue }
-    if (c == " " || c == "\t") { if (inw) { n = emit(T, K, n, w, x); w = ""; inw = 0; x = 0 }; i++; continue }
-    if (index("\n;&|()<>", c)) {
-      if (inw && (c == "<" || c == ">") && w ~ /^[0-9]+$/ && !x) { w = ""; inw = 0 }
-      if (inw) { n = emit(T, K, n, w, x); w = ""; inw = 0; x = 0 }
-      c2 = substr(s, i + 1, 1); c3 = substr(s, i + 2, 1)
-      if (c == "\n") {
-        n++; T[n] = ";"; K[n] = "o"; i++
-        for (k = 1; k <= HDN; k++) {
-          body = ""
-          while (i <= len) {
-            j = index(substr(s, i), "\n")
-            line = j ? substr(s, i, j - 1) : substr(s, i)
-            i = j ? i + j : len + 1
-            test = line; if (HDS[k]) sub(/^\t+/, "", test)
-            if (test == HDD[k]) break
-            body = body line "\n"
-          }
-          B[HDI[k]] = body
-        }
-        HDN = 0
-        continue
-      }
-      if (c == "<") {
-        if (c2 == "<" && c3 == "<") op = "<<<"
-        else if (c2 == "<" && c3 == "-") op = "<<-"
-        else if (c2 == "<") op = "<<"
-        else if (c2 == ">") op = "<>"
-        else if (c2 == "&") op = "<&"
-        else op = "<"
-        n++; T[n] = op; K[n] = "r"; B[n] = ""; i += length(op)
-        if (op == "<<" || op == "<<-") { EXPECT_DELIM = n; EXPECT_STRIP = (op == "<<-") }
-        continue
-      }
-      if (c == ">") {
-        if (c2 == ">") op = ">>"; else if (c2 == "&") op = ">&"; else if (c2 == "|") op = ">|"; else op = ">"
-        n++; T[n] = op; K[n] = "r"; i += length(op); continue
-      }
-      if (c == "&" && c2 == ">") { op = (c3 == ">") ? "&>>" : "&>"; n++; T[n] = op; K[n] = "r"; i += length(op); continue }
-      if (c == "&") op = (c2 == "&") ? "&&" : "&"
-      else if (c == "|") { op = (c2 == "|") ? "||" : "|"; if (c2 == "&") i++ }
-      else op = c
-      n++; T[n] = op; K[n] = "o"; i += length(op)
-      continue
-    }
-    w = w c; inw = 1; i++
-  }
-  if (inw) n = emit(T, K, n, w, x)
-  return n
-}
-
-# ---- variables: VAR=value earlier in the command, so `$W option update` is still seen
-function repl(s, a, b,   p, out) { out = ""; while ((p = index(s, a)) > 0) { out = out substr(s, 1, p - 1) b; s = substr(s, p + length(a)) }; return out s }
-function repl_var(s, a, b,   p, out, nx) {
-  out = ""
-  while ((p = index(s, a)) > 0) {
-    nx = substr(s, p + length(a), 1)
-    if (nx ~ /[A-Za-z0-9_]/) { out = out substr(s, 1, p + length(a) - 1); s = substr(s, p + length(a)); continue }
-    out = out substr(s, 1, p - 1) b; s = substr(s, p + length(a))
-  }
-  return out s
-}
-function expand(w,   k) {
-  if (index(w, "$") == 0) return w
-  for (k in VARS) { w = repl(w, "${" k "}", VARS[k]); w = repl_var(w, "$" k, VARS[k]) }
-  return w
-}
-function seg_expand(W, WK, m,   N, NK, nm, i, j, k, v, P, np) {
-  split("", N); split("", NK); nm = 0
-  for (i = 1; i <= m; i++) {
-    v = W[i]
-    if (v ~ /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/) {
-      k = v; gsub(/[${}]/, "", k)
-      if (k in VARS) { np = split(VARS[k], P, /[ \t]+/); for (j = 1; j <= np; j++) if (P[j] != "") { N[++nm] = P[j]; NK[nm] = "w" }; continue }
-    }
-    N[++nm] = expand(v); NK[nm] = WK[i]
-  }
-  i = (nm > 0 && isin(N[1], "export local readonly declare typeset")) ? 2 : 1
-  for (; i <= nm; i++) {
-    if (N[i] !~ /^[A-Za-z_][A-Za-z0-9_]*=/) break
-    k = index(N[i], "="); VARS[substr(N[i], 1, k - 1)] = substr(N[i], k + 1)
-  }
-  for (i = 1; i <= nm; i++) { W[i] = N[i]; WK[i] = NK[i] }
-  for (i = nm + 1; i <= m; i++) { delete W[i]; delete WK[i] }
-  return nm
-}
-
-# ---- walk: split into simple commands; "local" finds remote invocations, "remote" classifies
-function walk(s, level, sinp, skind, depth,    T, K, B, n, t, W, WK, m, prev, hb, hk, out, cls, worst, wd, s0, s1, k, op, opi, tg) {
-  if (depth > 6) return res_d("opaque", "nested too deeply to inspect")
-  split("", T); split("", K); split("", B); split("", W); split("", WK)
-  s0 = NSUBS; n = tokenize(s, T, K, B); s1 = NSUBS
-  worst = "safe"; wd = ""; prev = ""; m = 0; hb = ""; hk = ""; out = 0
-  for (t = 1; t <= n + 1; t++) {
-    if (t <= n && K[t] == "r") {
-      op = T[t]; opi = t; tg = ""
-      if (t < n && K[t + 1] != "o" && K[t + 1] != "r") { tg = T[t + 1]; t++ }
-      if (op == "<<" || op == "<<-") { hb = B[opi]; hk = "heredoc" }
-      else if (op == "<<<") { hb = tg; hk = "herestring" }
-      else if (op == "<" || op == "<>") hk = "file"
-      else if (op == ">&" || op == "<&") { if (tg !~ /^[0-9-]*$/ && tg != "/dev/null") out = 1 }
-      else if (tg != "/dev/null") out = 1
-      continue
-    }
-    if (t <= n && K[t] != "o") { m++; W[m] = T[t]; WK[m] = K[t]; continue }
-    if (m > 0) {
-      if (hk == "" && prev != "|" && skind != "") { hb = sinp; hk = skind }
-      m = seg_expand(W, WK, m)
-      if (m > 0) {
-        if (level == "local") local_seg(W, WK, m, hb, hk, depth)
-        else { cls = remote_seg(W, WK, m, prev, hb, hk, out, depth); if (RANK[cls] > RANK[worst]) { worst = cls; wd = CD } }
-      }
-    }
-    if (t <= n) prev = T[t]
-    m = 0; hb = ""; hk = ""; out = 0; split("", W); split("", WK)
-  }
-  if (level == "local") for (k = s0 + 1; k <= s1; k++) walk(SUBS[k], "local", "", "", depth + 1)
-  CD = wd
-  return worst
-}
-
-# Wrappers that run the next word as the command. Sets WRAP_SHELL for sudo -i / -s.
-function skip_wrappers(W, m, i,   b) {
-  while (i <= m) {
-    if (W[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { i++; continue }
-    b = lc(bname(W[i]))
-    if (b == "sudo" || b == "doas") {
-      i++
-      while (i <= m && W[i] ~ /^-/) { if (W[i] ~ /^-[a-zA-Z]*[is]$/ && W[i] !~ /^--/) WRAP_SHELL = 1; if (W[i] ~ /^-[ugChpDrtU]$/) i++; i++ }
-      continue
-    }
-    if (b == "env") { i++; while (i <= m && (W[i] ~ /^-/ || W[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) { if (W[i] ~ /^-[uSC]$/) i++; i++ }; continue }
-    if (b == "command" && W[i + 1] ~ /^-[vV]$/) return m + 1
-    if (isin(b, "nohup time command exec builtin nice ionice stdbuf chronic")) { i++; while (i <= m && W[i] ~ /^-/) { if (W[i] == "-n" || W[i] == "-c") i++; i++ }; continue }
-    if (b == "timeout") { i++; while (i <= m && W[i] ~ /^-/) { if (W[i] ~ /^-[sk]$/) i++; i++ }; i++; continue }
-    if (b == "xargs") { i++; while (i <= m && W[i] ~ /^-/) { if (W[i] ~ /^-[InLPEsd]$/) i++; i++ }; continue }
-    break
-  }
-  return i
-}
-function shell_string(W, i, m, anywhere,   j, a) {
-  SHS_FOUND = 0; SHS_SCRIPT = 0
-  for (j = i + 1; j <= m; j++) {
-    a = W[j]
-    if (a ~ /^-[A-Za-z]*c[A-Za-z]*$/) { SHS_FOUND = 1; return (j < m) ? W[j + 1] : "" }
-    if (a !~ /^-/ && !anywhere) { SHS_SCRIPT = 1; return "" }
-  }
-  return ""
-}
-function db_host(W, i, m,   j, a, u) {
-  for (j = i + 1; j <= m; j++) {
-    a = W[j]
-    if (a == "-h" || a == "--host" || a == "--hostname") return lc(W[j + 1])
-    if (a ~ /^--host(name)?=/) return lc(substr(a, index(a, "=") + 1))
-    if (a ~ /^-h./ && a !~ /^-help/) return lc(substr(a, 3))
-    if (a ~ /^[a-z+]+:\/\/[^\/]*@/) { u = a; sub(/^[a-z+]+:\/\/[^\/]*@/, "", u); sub(/[:\/?].*$/, "", u); return lc(u) }
-    if (a ~ /^(mongodb(\+srv)?|redis|rediss|postgres(ql)?|mysql|mariadb):\/\//) { u = a; sub(/^[a-z+]+:\/\//, "", u); sub(/[:\/?].*$/, "", u); return lc(u) }
-  }
-  return ""
-}
-function is_local_host(h) { return h == "" || isin(h, "localhost 127.0.0.1 ::1 db 0.0.0.0 host.docker.internal") || h ~ /\.ddev\.site$/ || h ~ /^\// }
-
-# ---- local level: find remote invocations
-function local_seg(W, WK, m, hb, hk, depth,    i, c, j, str, h, u) {
-  WRAP_SHELL = 0
-  i = skip_wrappers(W, m, 1)
-  if (i > m) return
-  c = lc(bname(W[i]))
-  if (c == "ssh") { ssh_inv(W, m, i, hb, hk, depth); return }
-  if (c == "scp" || c == "rsync") { copy_inv(W, m, i, c); return }
-  if (c == "wp") {
-    for (j = i + 1; j <= m; j++) if (W[j] ~ /^@./ || W[j] ~ /^--ssh=/) { invocation("wp-cli", joinw(W, i, m), classify_wp(W, i + 1, m, hb, hk, i)); return }
-    return
-  }
-  if (isin(c, "mysql mariadb psql mongosh mongo redis-cli")) {
-    h = db_host(W, i, m)
-    if (!is_local_host(h)) invocation(c, joinw(W, i, m), classify_dbcli(W, i, m, "", hb, hk))
-    return
-  }
-  if (isin(c, "bash sh zsh dash ksh su")) {
-    str = shell_string(W, i, m, c == "su")
-    if (SHS_FOUND) walk(str, "local", "", "", depth + 1)
-    else if (!SHS_SCRIPT && (hk == "heredoc" || hk == "herestring")) walk(hb, "local", "", "", depth + 1)
-    return
-  }
-  if (c == "eval") { walk(joinw(W, i + 1, m), "local", "", "", depth + 1); return }
-  # Any other tool handed a remote database URI (Prisma, Drizzle, Knex, a script, …).
-  for (j = 1; j <= m; j++) {
-    u = W[j]; sub(/^[A-Za-z_][A-Za-z0-9_]*=/, "", u)
-    if (u ~ /^(mongodb(\+srv)?|redis|rediss|postgres(ql)?|mysql|mariadb|mssql|sqlserver):\/\//) {
-      split("", DBW); DBW[1] = "x"; DBW[2] = u; h = db_host(DBW, 1, 2)
-      if (!is_local_host(h)) { invocation("database", joinw(W, 1, m), res_d("opaque", "runs " joinw(W, i, i + 2) " against a remote database")); return }
-    }
-  }
-}
-function ssh_inv(W, m, i, hb, hk, depth,    j, a, p, ch, host, rt, cls, tunnel) {
-  NSSH++
-  j = i + 1; tunnel = 0
-  while (j <= m) {
-    a = W[j]
-    if (a == "--") { j++; break }
-    if (a !~ /^-./) break
-    for (p = 2; p <= length(a); p++) {
-      ch = substr(a, p, 1)
-      if (index("LRDWN", ch)) tunnel = 1
-      if (index("BbcDEeFIiJLlmOoPpQRSWw", ch)) { if (p == length(a)) j++; break }
-    }
-    j++
-  }
-  host = (j <= m) ? W[j] : ""
-  if (host == "") { CD = ""; invocation("ssh", "", "safe"); return }
-  rt = (j < m) ? joinw(W, j + 1, m) : ""
-  if (tunnel) cls = res_d("opaque", "ssh tunnel / port forward to " host)
-  else if (rt == "" && (hk == "heredoc" || hk == "herestring")) cls = walk(hb, "remote", "", "", depth + 1)
-  else if (rt == "") cls = res_d("opaque", (hk == "file" ? "ssh " host " < script file" : "interactive ssh session on " host))
-  else cls = walk(rt, "remote", hb, hk, depth + 1)
-  invocation("ssh", host " " expand(rt) " " hb, cls)
-}
-function is_remote_spec(a) { return a ~ /^[^\/]*:/ && a !~ /^[a-z]+:\/\// }
-function copy_inv(W, m, i, c,    j, a, no, O, k, remote) {
-  no = 0; split("", O)
-  for (j = i + 1; j <= m; j++) {
-    a = W[j]
-    if (a ~ /^-/) {
-      if (c == "scp" && a ~ /^-[cDFiJloPSX]$/) j++
-      if (c == "rsync" && (a ~ /^-[eBfTM]$/ || a ~ /^--(exclude|include|rsh|filter|files-from|exclude-from|include-from|temp-dir|partial-dir|backup-dir|log-file|password-file|chmod|chown|rsync-path)$/)) j++
-      continue
-    }
-    O[++no] = a
-  }
-  if (no == 0) return
-  remote = 0
-  for (k = 1; k <= no; k++) if (is_remote_spec(O[k])) remote = 1
-  if (!remote) return
-  if (is_remote_spec(O[no])) invocation(c, joinw(W, i, m), res_d("write", c " upload to " O[no]))
-  else invocation(c, joinw(W, i, m), res_d("content", c " download from " O[1]))
-}
-function invocation(what, text, cls,    t, k, p, mk, prod, stg, pm, sm, tgt, d) {
-  t = lc(text); prod = 0; stg = 0; pm = ""; sm = ""
-  for (k = 1; k <= NM; k++) {
-    mk = MV[k]
-    while ((p = index(t, mk)) > 0) {
-      if (MC[k] == "production") { prod = 1; if (pm == "") pm = mk } else { stg = 1; if (sm == "") sm = mk }
-      t = substr(t, 1, p - 1) "\001" substr(t, p + length(mk))
-    }
-  }
-  tgt = prod ? "production" : (stg ? "staging" : "unknown")
-  if (cls == "safe") d = "none"
-  else if (tgt == "production" && (cls == "write" || cls == "opaque")) d = "deny"
-  else d = "ask"
-  if (DRANK[d] > DRANK[BEST]) { BEST = d; B_WHAT = what; B_TGT = tgt; B_MK = prod ? pm : sm; B_CLS = cls; B_DET = CD }
-}
-
-# ---- remote level: classify one simple command
-function remote_seg(W, WK, m, prev, hb, hk, out, depth,    i, j, c, c1) {
-  WRAP_SHELL = 0
-  c1 = lc(bname(W[1]))
-  if (c1 == "printenv" || (c1 == "env" && skip_wrappers(W, m, 1) > m)) return res("content", W, 1, m)
-  if ((isin(c1, "export declare typeset") && (m == 1 || W[2] ~ /^-[a-z]*[px]/)) || (c1 == "set" && m == 1)) return res("content", W, 1, m)
-  i = skip_wrappers(W, m, 1)
-  if (i > m) return WRAP_SHELL ? shell_seg(W, m, i, hb, hk, depth, 1) : res_d("safe", "")
-  for (j = i; j <= m; j++) if (WK[j] == "x") return res_d("write", "command substitution in: " joinw(W, i, m))
-  if (out) return res_d("write", "output redirect: " joinw(W, i, m))
-  c = lc(bname(W[i]))
-  if (isin(c, NEUTRAL) || c == "[" || c == "[[") return res_d("safe", "")
-  if (isin(c, "bash sh zsh dash ksh su")) return shell_seg(W, m, i, hb, hk, depth, 0)
-  if (c == "eval") return walk(joinw(W, i + 1, m), "remote", "", "", depth + 1)
-  if (isin(c, SAFE_CMD)) return res("safe", W, i, m)
-  if (c == "find") {
-    for (j = i + 1; j <= m; j++) if (W[j] ~ /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/) return res("write", W, i, m)
-    return res("safe", W, i, m)
-  }
-  if (isin(c, CONTENT_CMD)) {
-    for (j = i + 1; j <= m; j++) {
-      if (c == "sed" && (W[j] ~ /^-[a-zA-Z]*i/ || W[j] ~ /^--in-place/)) return res("write", W, i, m)
-      if (c ~ /awk$/ && W[j] ~ /system[ \t]*\(|print[^;}]*>|\| *getline|getline *</) return res("write", W, i, m)
-      if (c == "sort" && (W[j] ~ /^-o/ || W[j] ~ /^--output/)) return res("write", W, i, m)
-    }
-    return res(prev == "|" ? "safe" : "content", W, i, m)
-  }
-  if (c == "git") return classify_git(W, i, m)
-  if (c == "wp" || c ~ /^wp-cli(\.phar)?$/) return classify_wp(W, i + 1, m, hb, hk, i)
-  if (c ~ /^php[0-9.]*(-cli)?$/) return classify_php(W, i, m, hb, hk)
-  if (c == "artisan") return classify_first(W, i + 1, m, i, ARTISAN_SAFE, ARTISAN_CONTENT)
-  if (c == "craft") return classify_first(W, i + 1, m, i, CRAFT_SAFE, "")
-  if (c == "eecli.php") return classify_first(W, i + 1, m, i, EE_SAFE, "")
-  if (c == "drush") return classify_first(W, i + 1, m, i, DRUSH_SAFE, DRUSH_CONTENT)
-  if (c == "composer" || c == "composer.phar") return classify_composer(W, i, m)
-  if (isin(c, "npm pnpm yarn bun")) {
-    for (j = i + 1; j <= m; j++) if (W[j] == "fix" || W[j] == "--fix") return res("write", W, i, m)
-    return classify_first(W, i + 1, m, i, NPM_SAFE, "")
-  }
-  if (isin(c, "node deno python python3 ruby perl java go rustc cargo nginx apache2 httpd mysql_config")) {
-    for (j = i + 1; j <= m; j++) if (!isin(W[j], "-v -V --version version -t -T")) return res("write", W, i, m)
-    return res("safe", W, i, m)
-  }
-  if (c == "systemctl") return classify_first(W, i + 1, m, i, "status is-active is-enabled is-failed list-units list-timers list-unit-files show cat", "")
-  if (c == "service") return res((W[i + 2] == "status" || W[i + 1] == "--status-all") ? "safe" : "write", W, i, m)
-  if (isin(c, "docker podman docker-compose")) return classify_docker(W, i, m, c)
-  if (c == "curl" || c == "wget") return classify_http(W, i, m, c)
-  if (isin(c, "mysql mariadb psql mongosh mongo redis-cli")) return classify_dbcli(W, i, m, prev, hb, hk)
-  if (isin(c, "mysqldump mariadb-dump pg_dump pg_dumpall mongodump mongoexport")) return res("content", W, i, m)
-  if (c == "crontab") { for (j = i + 1; j <= m; j++) if (W[j] == "-l") return res("content", W, i, m); return res("write", W, i, m) }
-  if (c == "sanity" || c == "strapi") return classify_first(W, i + 1, m, i, JSCMS_SAFE, "")
-  return res("write", W, i, m)
-}
-function shell_seg(W, m, i, hb, hk, depth, wrapped,   str) {
-  if (!wrapped) {
-    str = shell_string(W, i, m, lc(bname(W[i])) == "su")
-    if (SHS_FOUND) return walk(str, "remote", hb, hk, depth + 1)
-    if (SHS_SCRIPT) return res_d("opaque", "runs a script file the guard cannot inspect: " joinw(W, i, m))
-  }
-  if (hk == "heredoc" || hk == "herestring") return walk(hb, "remote", "", "", depth + 1)
-  return res_d("opaque", "shell reading commands from " (hk == "file" ? "a file" : "an interactive session"))
-}
-# First positional argument (after options) looked up in a safe list, then a content list.
-function classify_first(W, j, m, ci, safe, content,   a) {
-  for (; j <= m; j++) {
-    a = W[j]
-    if (isin(a, "--version -V -v --help -h help")) return res("safe", W, ci, m)
-    if (a ~ /^-/) continue
-    a = lc(a)
-    if (isin(a, safe)) return res("safe", W, ci, m)
-    if (content != "" && isin(a, content)) return res("content", W, ci, m)
-    return res("write", W, ci, m)
-  }
-  return res("safe", W, ci, m)
-}
-function classify_git(W, i, m,   j, s, a, k) {
-  j = i + 1
-  while (j <= m && W[j] ~ /^-/) { if (W[j] == "-C" || W[j] == "-c") j++; j++ }
-  if (j > m) return res("safe", W, i, m)
-  s = lc(W[j])
-  if (isin(s, "status log show diff rev-parse describe ls-files ls-tree shortlog blame cat-file rev-list merge-base fetch whatchanged grep count-objects version help")) return res("safe", W, i, m)
-  if (s == "branch") {
-    for (k = j + 1; k <= m; k++) {
-      a = W[k]
-      if (isin(a, "-d -D -m -M -c -C -f -u --delete --move --copy --force --set-upstream-to --unset-upstream --edit-description")) return res("write", W, i, m)
-      if (isin(a, "--contains --no-contains --merged --no-merged --points-at --sort --format")) { k++; continue }
-      if (a !~ /^-/) return res("write", W, i, m)
-    }
-    return res("safe", W, i, m)
-  }
-  if (s == "tag") {
-    if (j == m) return res("safe", W, i, m)
-    for (k = j + 1; k <= m; k++) if (isin(W[k], "-d -a -s -f -m -F -u --delete --annotate --sign --force")) return res("write", W, i, m)
-    for (k = j + 1; k <= m; k++) if (isin(W[k], "-l --list")) return res("safe", W, i, m)
-    return res("write", W, i, m)
-  }
-  if (s == "stash" || s == "worktree") return res(isin(lc(W[j + 1]), "list show") ? "safe" : "write", W, i, m)
-  if (s == "reflog") { for (k = j + 1; k <= m; k++) if (isin(W[k], "expire delete")) return res("write", W, i, m); return res("safe", W, i, m) }
-  if (s == "remote") { if (j == m) return res("safe", W, i, m); return res(isin(W[j + 1], "-v --verbose show get-url") ? "content" : "write", W, i, m) }
-  if (s == "config") { for (k = j + 1; k <= m; k++) if (W[k] ~ /^--(get|get-all|get-regexp|get-urlmatch|list|show-origin)$/ || W[k] == "-l") return res("content", W, i, m); return res("write", W, i, m) }
-  return res("write", W, i, m)
-}
-function classify_wp(W, j, m, hb, hk, ci,   k, a, np, P, k2, k3, sql) {
-  # P[1..3] start as "" — gawk 5.2 double-frees an unset element passed to a function.
-  np = 0; split("", P); P[1] = ""; P[2] = ""; P[3] = ""; sql = ""
-  for (k = j; k <= m; k++) {
-    a = W[k]
-    if (a ~ /^--(require|exec)/) return res("write", W, ci, m)
-    if (a == "--help") return res("safe", W, ci, m)
-    if (a ~ /^-/ || a ~ /^@/) continue
-    np++; P[np] = lc(a)
-    if (np == 3) sql = a
-    if (np >= 3) break
-  }
-  if (np == 0 || P[1] == "help") return res("safe", W, ci, m)
-  if (P[1] == "db" && P[2] == "query") {
-    if (sql != "") return classify_sql(sql, W, ci, m)
-    if (hk == "heredoc" || hk == "herestring") return classify_sql(hb, W, ci, m)
-    return res_d("opaque", "wp db query reading SQL from " (hk == "file" ? "a file" : "stdin"))
-  }
-  if (isin(P[1], "eval eval-file shell")) return res("write", W, ci, m)
-  if (isin(P[1], WP_WRITE) || isin(P[2], WP_WRITE) || isin(P[3], WP_WRITE)) return res("write", W, ci, m)
-  k2 = P[1] " " P[2]; k3 = k2 " " P[3]
-  if (index(WP_SAFE, "|" k3 "|") || index(WP_SAFE, "|" k2 "|")) return res("safe", W, ci, m)
-  if (index(WP_CONTENT, "|" k3 "|") || index(WP_CONTENT, "|" k2 "|") || P[1] == "wc") return res("content", W, ci, m)
-  return res("write", W, ci, m)
-}
-function classify_php(W, i, m, hb, hk,   j, a, b) {
-  for (j = i + 1; j <= m; j++) {
-    a = W[j]
-    if (isin(a, "-v --version -m --modules --ini -l --syntax-check")) return res("safe", W, i, m)
-    if (a == "-i" || a == "--info") return res("content", W, i, m)
-    if (a ~ /^-(r|a|B|R|E|F|S|t)/ || a ~ /^--(run|interactive|server)/) return res("write", W, i, m)
-    if (a ~ /^-[dcz]$/) { j++; continue }
-    if (a == "-f") { j++; break }
-    if (a ~ /^-/) continue
-    break
-  }
-  if (j > m) return res("write", W, i, m)
-  b = lc(bname(W[j]))
-  if (b ~ /^wp(-cli(\.phar)?)?$/) return classify_wp(W, j + 1, m, hb, hk, i)
-  if (b == "artisan") return classify_first(W, j + 1, m, i, ARTISAN_SAFE, ARTISAN_CONTENT)
-  if (b == "craft") return classify_first(W, j + 1, m, i, CRAFT_SAFE, "")
-  if (b == "eecli.php") return classify_first(W, j + 1, m, i, EE_SAFE, "")
-  if (b == "composer" || b == "composer.phar") return classify_composer(W, j, m)
-  return res("write", W, i, m)
-}
-function classify_composer(W, i, m,   j, a, np) {
-  np = 0
-  for (j = i + 1; j <= m; j++) {
-    a = W[j]
-    if (isin(a, "-V --version")) return res("safe", W, i, m)
-    if (a ~ /^-/) continue
-    a = lc(a)
-    if (isin(a, "show info outdated validate diagnose licenses why depends why-not prohibits audit check-platform-reqs status fund search suggests list help")) return res("safe", W, i, m)
-    if (a == "config") return res("content", W, i, m)
-    return res("write", W, i, m)
-  }
-  return res("safe", W, i, m)
-}
-function classify_docker(W, i, m, c,   j, a, s) {
-  s = ""
-  for (j = i + 1; j <= m; j++) {
-    a = W[j]
-    if (a ~ /^-/) continue
-    a = lc(a)
-    if (s == "" && a == "compose" && c != "docker-compose") { s = "compose"; continue }
-    if (isin(a, "ps images version info top port ls stats")) return res("safe", W, i, m)
-    if (isin(a, "logs inspect config")) return res("content", W, i, m)
-    return res("write", W, i, m)
-  }
-  return res("safe", W, i, m)
-}
-function classify_http(W, i, m, c,   j, a, body, nx) {
-  body = 1
-  for (j = i + 1; j <= m; j++) {
-    a = W[j]; nx = lc(W[j + 1])
-    if (a ~ /^-(d|F|T)/ || a ~ /^--(data|form|upload-file|json|post-data|post-file|body-data|body-file|method)/) return res("write", W, i, m)
-    if (a == "-X" || a == "--request") { if (!isin(nx, "get head")) return res("write", W, i, m); j++; continue }
-    if (a ~ /^-X./) { if (!isin(lc(substr(a, 3)), "get head")) return res("write", W, i, m); continue }
-    if (a == "--head" || a == "--spider" || (c == "curl" && a ~ /^-[a-zA-Z]*I[a-zA-Z]*$/)) body = 0
-    if (a == "-o" || a == "--output" || a == "-O" || a == "--output-document") {
-      if (nx == "/dev/null") body = 0; else if (!(c == "wget" && nx == "-")) return res("write", W, i, m)
-      j++; continue
-    }
-    if (c == "curl" && (a == "--remote-name" || a ~ /^-[a-zA-Z]*O/ && a !~ /^--/)) return res("write", W, i, m)
-  }
-  if (c == "wget" && body) {
-    for (j = i + 1; j <= m; j++) if (W[j] == "-O" && W[j + 1] == "-" || W[j] == "-qO-" || W[j] == "-O-") return res("content", W, i, m)
-    return res("write", W, i, m)
-  }
-  return res(body ? "content" : "safe", W, i, m)
-}
-function classify_dbcli(W, i, m, prev, hb, hk,   c, j, a, q, found) {
-  c = lc(bname(W[i])); q = ""; found = 0
-  for (j = i + 1; j <= m; j++) {
-    a = W[j]
-    if (c == "psql") {
-      if (a == "-c" || a == "--command") { q = q ";" W[j + 1]; found = 1; j++; continue }
-      if (a ~ /^--command=/) { q = q ";" substr(a, 11); found = 1; continue }
-      if (a == "-f" || a ~ /^--file/) return res_d("opaque", "psql running a SQL file")
-    } else if (c == "mongosh" || c == "mongo") {
-      if (a == "--eval") { return classify_mongo(W[j + 1], W, i, m) }
-      if (a ~ /\.js$/) return res_d("opaque", c " running a script file")
-    } else if (c == "redis-cli") {
-      if (a ~ /^-[hpanu]$/ || a ~ /^--(user|pass|tls|cacert)$/) { j++; continue }
-      if (a ~ /^-/ || a ~ /^redis/) continue
-      a = lc(a)
-      if (isin(a, "ping info dbsize ttl pttl type exists strlen llen scard zcard hlen memory latency slowlog client time lastsave role config")) return res(a == "config" ? "content" : "safe", W, i, m)
-      if (isin(a, "get mget hget hgetall hmget lrange smembers zrange keys scan hscan sscan zscan getrange monitor")) return res("content", W, i, m)
-      return res("write", W, i, m)
-    } else {
-      if (a == "-e" || a == "--execute") { q = q ";" W[j + 1]; found = 1; j++; continue }
-      if (a ~ /^--execute=/) { q = q ";" substr(a, 11); found = 1; continue }
-      if (a ~ /^-e./) { q = q ";" substr(a, 3); found = 1; continue }
-    }
-  }
-  if (found) return classify_sql(q, W, i, m)
-  if (c == "mongosh" || c == "mongo") {
-    if (hk == "heredoc" || hk == "herestring") return classify_mongo(hb, W, i, m)
-    return res_d("opaque", "interactive " c " session")
-  }
-  if (c == "redis-cli") return res_d("opaque", "interactive redis-cli session")
-  if (hk == "heredoc" || hk == "herestring") return classify_sql(hb, W, i, m)
-  if (hk == "file" || prev == "|") return res_d("opaque", c " reading SQL from a file or pipe")
-  return res_d("opaque", "interactive " c " session")
-}
-function classify_sql(sql, W, i, m,   t, n, S, k, st, all) {
-  t = lc(sql)
-  gsub(Q1 "[^" Q1 "]*" Q1, "''", t); gsub(/"[^"]*"/, "\"\"", t)
-  gsub(/\/\*[^*]*\*+([^\/*][^*]*\*+)*\//, " ", t); gsub(/--[^\n]*/, " ", t); gsub(/[\n\t\r]/, " ", t)
-  if (t ~ SQL_WRITE) return res_d("write", "SQL: " sql)
-  n = split(t, S, ";"); all = 1
-  for (k = 1; k <= n; k++) {
-    st = S[k]; sub(/^ +/, "", st); sub(/ +$/, "", st)
-    if (st == "") continue
-    if (st !~ SQL_SAFE) all = 0
-  }
-  return res_d(all ? "safe" : "content", "SQL: " sql)
-}
-function classify_mongo(js, W, i, m,   t) {
-  t = lc(js)
-  if (t ~ /(insert|update|delete|remove|replace|drop|create|rename|bulkwrite|findandmodify|findoneand|save|shutdown|grant|revoke|runcommand|eval|adminc)/) return res_d("write", "mongo: " js)
-  if (t ~ /^[ ;]*((db\.)?[a-z0-9_.]*(count|countdocuments|estimateddocumentcount|stats|getcollectionnames|listcollections|version|serverstatus|hostinfo)\(\)?[^;]*[ ;]*)+$/ || t ~ /^[ ;]*show (dbs|collections|databases)[ ;]*$/) return res_d("safe", "mongo: " js)
-  return res_d("content", "mongo: " js)
-}
-
-{ S = S (NR > 1 ? "\n" : "") $0 }
-END {
-  Q1 = sprintf("%c", 39)
-  RANK["safe"] = 0; RANK["content"] = 1; RANK["write"] = 2; RANK["opaque"] = 3
-  DRANK["none"] = 0; DRANK["ask"] = 1; DRANK["deny"] = 2
-  NEUTRAL = "cd pushd popd true false exit : sleep echo printf test umask wait shopt set export unset alias local readonly return"
-  SAFE_CMD = "ls ll pwd whoami id groups hostname uptime date df du free uname which type whereis stat file wc readlink realpath basename dirname nproc lscpu lsb_release md5sum sha1sum sha224sum sha256sum sha384sum sha512sum shasum b2sum cksum tty locale getconf"
-  CONTENT_CMD = "cat head tail less more grep egrep fgrep zgrep zcat bzcat xzcat rg ag ack awk gawk mawk sed cut sort uniq strings xxd od hexdump tac nl jq yq diff cmp base64 column fold fmt tr paste join comm journalctl dmesg last lastlog who w ps pgrep top htop lsof netstat ss history"
-  WP_WRITE = "add update delete set create remove patch reset flush activate deactivate install uninstall toggle run import export generate regenerate clean optimize repair replace search-replace migrate push pull rename edit save enable disable dismiss destroy spam unspam trash untrash approve unapprove recount assign revoke grant upgrade update-db convert empty duplicate move scaffold truncate prune reset-password"
-  WP_SAFE = "|core version|core is-installed|core verify-checksums|core check-update|plugin list|plugin status|plugin is-active|plugin is-installed|plugin path|plugin get|plugin verify-checksums|plugin search|theme list|theme status|theme is-active|theme is-installed|theme path|theme get|theme search|cli version|cli info|cli check-update|cli alias list|cli has-command|cron event list|cron schedule list|cron test|site list|rewrite list|language core list|language core is-installed|language plugin list|language plugin is-installed|language theme list|role list|role exists|cap list|sidebar list|widget list|menu list|menu location list|post-type list|post-type get|taxonomy list|taxonomy get|maintenance-mode status|maintenance-mode is-active|db size|db tables|db check|db prefix|db columns|cache type|package list|package path|super-admin list|config path|config has|config is-true|"
-  WP_CONTENT = "|option get|option list|option pluck|config get|config list|user list|user get|user meta|user session list|user list-caps|post list|post get|post meta|post term list|term list|term get|term meta|comment list|comment get|comment meta|transient get|transient list|db search|site option|network meta|menu item list|cache get|user application-password list|"
-  ARTISAN_SAFE = "list about help env route:list migrate:status schedule:list event:list"
-  ARTISAN_CONTENT = "config:show model:show"
-  CRAFT_SAFE = "help migrate/history project-config/diff queue/info plugin/list update/info"
-  EE_SAFE = "list help"
-  DRUSH_SAFE = "status st core:status version updatedb:status updbst pm:list pml watchdog:list"
-  DRUSH_CONTENT = "config:get cget sql:query sqlq php:eval ev state:get"
-  NPM_SAFE = "ls list ll outdated view info why explain doctor audit version"
-  JSCMS_SAFE = "versions version help debug projects dataset documents"
-  SQL_WRITE = "(^|[^a-z0-9_])(insert|update|delete|drop|alter|truncate|create|grant|revoke|merge|replace[ ]+into|rename|call|load|handler|lock|flush|kill|optimize|repair|purge|reset|shutdown|install|uninstall|prepare|execute|do|set[ ]+(global|persist|password|session)|into[ ]+(outfile|dumpfile)|copy)([^a-z0-9_]|$)"
-  SQL_SAFE = "^(show|describe|desc|explain|use|select[ ]+(count[ ]*\\(|database[ ]*\\([ ]*\\)|version[ ]*\\([ ]*\\)|@@|now[ ]*\\(|current_user|user[ ]*\\(|connection_id|1$|1[ ]))"
-  NM = 0
-  nr = split(ENVIRON["RG_MARKERS"], R, "\n")
-  for (k = 1; k <= nr; k++) { if (R[k] == "") continue; p = index(R[k], "\t"); NM++; MC[NM] = substr(R[k], 1, p - 1); MV[NM] = substr(R[k], p + 1) }
-  for (a = 1; a <= NM; a++) for (b = a + 1; b <= NM; b++) if (length(MV[b]) > length(MV[a])) { t = MV[a]; MV[a] = MV[b]; MV[b] = t; t = MC[a]; MC[a] = MC[b]; MC[b] = t }
-  BEST = "none"; NSSH = 0; NSUBS = 0
-  gsub(/\r/, "", S)
-  walk(S, "local", "", "", 0)
-  printf "%s\037%s\037%s\037%s\037%s\037%s\037%d\n", BEST, B_WHAT, B_TGT, B_MK, B_CLS, clip(B_DET), NSSH
-}
-AWK
-
 SSH_CLEARED=false
 if m '(^|[^a-z0-9_.-])(ssh|scp|rsync|wp|mysql|mariadb|psql|mongosh|mongo|redis-cli)([[:space:]]|$)|(mongodb|redis|rediss|postgres|postgresql|mysql|mariadb|mssql|sqlserver)(\+srv)?://'; then
   IFS=$'\037' read -r r_dec r_what r_tgt r_mark r_cls r_det r_nssh <<< \
-    "$(printf '%s' "$cmd" | RG_MARKERS="$REMOTE_MARKERS" LC_ALL=C awk "$REMOTE_AWK" 2>/dev/null)"
+    "$(printf '%s' "$cmd" | RG_MARKERS="$REMOTE_MARKERS" guard_awk remote)"
   case "${r_tgt:-}" in
     production) r_where="production (it names '${r_mark}')" ;;
     staging) r_where="staging (it names '${r_mark}')" ;;
@@ -2361,7 +3061,6 @@ ask_rules=(
   "${S}${G}(reset[[:space:]]+(.*[[:space:]])?--hard|clean[[:space:]]+(.*[[:space:]])?-[a-z]*f|checkout[[:space:]]+(--[[:space:]]+)?\.([[:space:]]|$)|restore[[:space:]]+(.*[[:space:]])?\.([[:space:]]|$)|branch[[:space:]]+(.*[[:space:]])?(-d|--delete)|stash[[:space:]]+(drop|clear)|filter-branch|filter-repo|update-ref[[:space:]]+-d|reflog[[:space:]]+expire)	destructive git operation — ${DESTRUCTIVE}"
   "(curl|wget)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?(ba|z|da|k)?sh([[:space:]]|$)	piping a remote script into a shell — confirm the source is trusted."
   "${S}(printenv|env|set|export[[:space:]]+-p|declare[[:space:]]+-x)[[:space:]]*($|[;&|>])	dumps environment variables, which may include secrets (Safety Guardrail #1)."
-  "(\.claude/(settings[a-z.]*\.json|hooks/)|ai-config\.conf)[^;&|]*|(>|sed[[:space:]]+-i|perl[[:space:]]+-[a-z]*i|tee|jq[^;&|]*>)[^;&|]*(\.claude/(settings[a-z.]*\.json|hooks/)|ai-config\.conf)	HARNESS"
 )
 
 # PRs and issues change GitHub but deploy nothing. They ask too, unless the session's
@@ -2423,12 +3122,24 @@ for rule in "${ask_rules[@]}"; do
       [[ "$SSH_CLEARED" == true ]] && continue
       reason="remote shell — ${PROD}"
     fi
-    if [[ "$reason" == "HARNESS" ]]; then
-      m '(>|sed[[:space:]]+-i|perl[[:space:]]+-[a-z]*i|(^|[[:space:];&|])(rm|mv|cp|tee|chmod|ln)[[:space:]]|jq[^;&|]*>)' || continue
-      reason="This modifies safety configuration (.claude/settings, .claude/hooks, or ai-config.conf). Confirm the change is intended."
-    fi
     decide ask "$reason"
   fi
 done
+
+# --- Safety configuration ------------------------------------------------------
+# .claude/settings*, .claude/hooks/ and ai-config.conf decide what this guard enforces. A list
+# of commands that write can't be complete (python3 -c "open(…,'w')"), so any command that names
+# them asks unless every part of it is known only to read.
+_cfg_flat="${lc//[\"\'\\]/}"
+_cfg_end='([[:space:];&|)]|$)'
+_cfg_re='\.claude/+(\./+)*(settings|hooks|[^/[:space:];&|]*[*?[]|\{[^}]*(settings|hooks)|[^[:space:];&|]*\.\.)|ai-config\.(conf|[a-z]*[*?[])'
+# The folder itself: moved into, or removed as a whole.
+_cfg_dir_re="(^|[;&|(\`[:space:]])((cd|pushd|rm|mv|-c|--chdir)[[:space:]]+([^;&|]*[[:space:]])?|--chdir=)([^;&|[:space:]]*/)?\.claude(/+\.?)*${_cfg_end}"
+_cfg_cwd="$(lower "$(json_field .cwd)")"
+if [[ "$_cfg_flat" =~ $_cfg_re || "$_cfg_flat" =~ $_cfg_dir_re || "$_cfg_cwd" =~ /\.claude/hooks(/|$) \
+      || ( "$_cfg_cwd" =~ /\.claude/?$ && "$_cfg_flat" =~ settings|hooks ) ]]; then
+  [[ "$(printf '%s' "$cmd" | guard_awk readonly)" == 1 ]] \
+    || decide ask "This may modify safety configuration (.claude/settings, .claude/hooks, or ai-config.conf). Confirm the change is intended."
+fi
 
 exit 0

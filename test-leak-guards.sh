@@ -204,6 +204,46 @@ mkdir -p "$P/sub"; touch "$P/sub/credentials"
 check "cd sub && cat credentials (found via cd)"        deny  "$(bash_d 'cd sub && cat credentials')"
 rm -rf "$P/sub"
 
+# --- MCP: every way a tool names a file, with jq and with python3 only ----------------
+# A PATH without jq, so json_field takes its python3 branch.
+NOJQ=$(tmp_dir)
+for _t in bash cat tr sed awk grep head tail sort cut paste wc find git python3 dirname basename mktemp cmp rm cp sleep; do
+  ln -s "$(command -v "$_t")" "$NOJQ/$_t"
+done
+mcp_nojq() {   # <tool> <tool_input json>
+  local out
+  out="$(jq -n --arg t "$1" --argjson i "$2" --arg w "$P" '{tool_name:$t,cwd:$w,tool_input:$i}' \
+        | (cd "$P" && PATH="$NOJQ" CLAUDE_PROJECT_DIR="$P" bash "$GUARD") 2>/dev/null)"
+  printf '%s' "$(jq -r '.hookSpecificOutput.permissionDecision // empty' <<< "$out" 2>/dev/null)" | grep . || echo allow
+}
+rmf=mcp__filesystem__read_multiple_files
+for _in in '{"path":".env"}' '{"paths":[".env"]}' '{"paths":["README.md",".env"]}' '{"files":[".env"]}' \
+           '{"files":[{"path":".env"}]}' '{"files":["README.md",{"path":".env"}]}' '{"files":[{"x":1},{"path":"a/.env"}]}' \
+           '{"uri":"file:///p/.env"}' '{"uri":"file:///p/.env?raw=1#x"}' '{"uri":"file:///p/%2Eenv"}'; do
+  check "MCP read denied: $_in"                         deny  "$(decision "$rmf" "$_in")"
+  check "MCP read denied without jq: $_in"              deny  "$(mcp_nojq "$rmf" "$_in")"
+done
+for _in in '{"paths":["README.md","src/app.ts"]}' '{"files":[{"path":".env.example"}]}' '{"uri":"file:///p/README.md"}' '{"paths":[]}'; do
+  check "MCP read allowed: $_in"                        allow "$(decision "$rmf" "$_in")"
+  check "MCP read allowed without jq: $_in"             allow "$(mcp_nojq "$rmf" "$_in")"
+done
+for _in in '{"paths":["a","ai-config.allow"]}' '{"files":[{"path":"ai-config.allow","content":"x"}]}' '{"uri":"file:///p/ai-config.allow"}'; do
+  check "MCP write to ai-config.allow denied: $_in"     deny  "$(decision mcp__github__push_files "$_in")"
+  check "MCP write to it denied without jq: $_in"       deny  "$(mcp_nojq mcp__github__push_files "$_in")"
+done
+
+# --- MCP: a placeholder word elsewhere doesn't excuse a real secret --------------------
+_two="$(jq -n --arg c "$aws" '{path:"a.php", message:"see the example", content:("// your-key goes here\nk = \"" + $c + "\"\n")}')"
+check "MCP write: placeholder in another field or line"  deny "$(decision mcp__github__create_or_update_file "$_two")"
+check "MCP write: the same without jq"                   deny "$(mcp_nojq mcp__github__create_or_update_file "$_two")"
+_two="$(jq -n --arg c "$aws" '{path:"a.php", content:("k = \"" + $c + "\" # example")}')"
+check "MCP write: placeholder on the same line"          deny "$(decision mcp__github__create_or_update_file "$_two")"
+_two="$(jq -n --arg k DB_PASS --arg c 'hunter2-long-value-77' '{files:[{path:"a.md", content:("# example\n" + $k + "WORD=" + $c + "\n")}]}')"
+check "MCP write: nested content"                        deny "$(decision mcp__github__push_files "$_two")"
+check "MCP write: a password argument"                   deny "$(decision mcp__crm__create_user "$(jq -n --arg v 'hunter2-long-77' '{name:"example", ("pass" + "word"):$v}')")"
+_two="$(jq -n --arg k DB_PASS '{path:"a.md", content:($k + "WORD=your-password-here\n" + $k + "WORD=${DB_PASS}\n")}')"
+check "MCP write: placeholder values still only ask"     ask  "$(decision mcp__github__create_or_update_file "$_two")"
+
 # --- Commits ------------------------------------------------------------------------
 commit_d() { bash_d 'git commit -m wip'; }
 git -C "$P" add app/clean.php
@@ -248,6 +288,67 @@ git -C "$P" add .env
 (cd "$P" && bash "$GUARD" --pre-commit >/dev/null 2>&1); check "--pre-commit: staged .env exits 1" 1 "$?"
 git -C "$P" rm -q --cached .env
 (cd "$P" && bash "$GUARD" --pre-commit >/dev/null 2>&1); check "--pre-commit: clean exits 0" 0 "$?"
+
+# --- Staging and committing in one command ----------------------------------------------
+# The hook runs before anything is staged, so it has to look at what the command would add.
+git -C "$P" reset -q
+printf 'k = "%s"\n' "$aws" > "$P/app/new.py"
+printf 'fine = 1\n' > "$P/app/ok.py"
+mkdir -p "$P/app/deep"
+_objs="$(find "$P/.git/objects" -type f | wc -l | tr -d ' ')"
+_index="$(cksum < "$P/.git/index")"
+for _c in 'git add app/new.py && git commit -m x' 'git add app && git commit -m x' 'git add . ; git commit -m x' \
+          'git add -A && git commit -m x' 'git add --all; git commit -qm x' 'git stage app/new.py && git commit -m x' \
+          'cd app && git add new.py && git commit -m x' 'git -C app add new.py && git commit -m x' \
+          'git add app/*.py && git commit -m x' 'git add "app/new.py" app/missing && git commit -m x' \
+          'F=app/new.py; git add $F && git commit -m x' 'for f in app/*.py; do git add "$f"; done; git commit -m x' \
+          'bash -c "git add app/new.py && git commit -m x"' 'git add app/{ok,new}.py && git commit -m x' \
+          'ls app/*.py | xargs git add && git commit -m x' '(cd app/deep; ls); git add app/new.py; git commit -m x' \
+          $'git add app/new.py\ngit commit -m x' 'git add app/ok.py && git commit -m x -- app/new.py'; do
+  check "add+commit denied: ${_c//$'\n'/ / }"            deny  "$(bash_d "$_c")"
+done
+printf 'A=1\n' > "$P/app/.env.local"
+check "add+commit denied: a new .env"                   deny  "$(bash_d 'git add -f app/.env.local && git commit -m x')"
+rm -f "$P/app/.env.local"
+for _c in 'git add app/ok.py && git commit -m x' 'cd app && git add ok.py && git commit -m "add app/new.py later"' \
+          'git add -u && git commit -m x' 'git add -n app/new.py; git commit -m x' 'git add app/new.py' \
+          'git add app/ok.py && git commit -m "explain git add ."'; do
+  check "add+commit allowed: $_c"                       allow "$(bash_d "$_c")"
+done
+check "the repository's objects are untouched"          "$_objs" "$(find "$P/.git/objects" -type f | wc -l | tr -d ' ')"
+check "the repository's index is untouched"             "$_index" "$(cksum < "$P/.git/index")"
+mv "$P/app/new.py" "$P/app/.new.py.txt"; printf 'app/.new.py.txt\n' > "$P/.git/info/exclude"
+check "add+commit allowed: git add . skips ignored files" allow "$(bash_d 'git add app && git commit -m x')"
+check "add+commit denied: git add -f takes them"        deny  "$(bash_d 'git add -f app && git commit -m x')"
+rm -f "$P/app/.new.py.txt" "$P/.git/info/exclude"
+
+# Commits that take files from the working tree themselves.
+printf 'k = "%s"\n' "$aws" >> "$P/app/clean.php"
+for _c in 'git commit -m x app/clean.php' 'git commit -m x -- app' 'git commit --only app/clean.php -m x' \
+          'git commit -m x --include app/clean.php' 'git commit -i app/clean.php -m x' 'git add -u && git commit -m x' \
+          'git commit -o -m x app/clean.php' 'cd app && git commit -m x clean.php'; do
+  check "commit with paths denied: $_c"                 deny  "$(bash_d "$_c")"
+done
+check "commit with a clean path"                        allow "$(bash_d 'git commit -m app/clean.php app/ok.py')"
+check "commit: the reason suggests a separate call"     yes   "$(jq -n --arg w "$P" '{tool_name:"Bash",cwd:$w,tool_input:{command:"git commit -m x app/clean.php"}}' \
+  | (cd "$P" && CLAUDE_PROJECT_DIR="$P" bash "$GUARD") | grep -q 'separate call' && echo yes || echo no)"
+git -C "$P" checkout -q -- app/clean.php
+
+# Staging too slow to finish inside the hook's timeout is denied, not waved through.
+SLOWGIT=$(tmp_dir)
+printf '#!/bin/sh\nfor a; do [ "$a" = add ] && exec sleep 9; done\nexec "%s" "$@"\n' "$(command -v git)" > "$SLOWGIT/git"; chmod +x "$SLOWGIT/git"
+_t0=$SECONDS
+check "add+commit too slow to check is denied"          deny  "$(PATH="$SLOWGIT:$PATH" bash_d 'git add app/ok.py && git commit -m x')"
+check "and inside the hook's timeout"                   yes   "$([[ $((SECONDS - _t0)) -lt 8 ]] && echo yes || echo no)"
+
+# --- A diff too big to check is denied, not cut short --------------------------------------
+awk 'BEGIN { for (i = 0; i < 110000; i++) print "row " i " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }' > "$P/app/big.txt"
+git -C "$P" add app/big.txt
+check "commit: a staged diff over 8 MB"                 deny  "$(commit_d)"
+(cd "$P" && bash "$GUARD" --pre-commit >/dev/null 2>&1); check "--pre-commit: a staged diff over 8 MB" 1 "$?"
+head -50000 "$P/app/big.txt" > "$P/app/big2.txt"; mv "$P/app/big2.txt" "$P/app/big.txt"; git -C "$P" add app/big.txt
+check "commit: a large diff under the limit"            allow "$(commit_d)"
+git -C "$P" rm -q --cached app/big.txt; rm -f "$P/app/big.txt" "$P/app/ok.py"
 
 # --- setup-project: .gitignore created, pre-commit hook installed ------------------
 N=$(tmp_dir)

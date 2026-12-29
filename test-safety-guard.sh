@@ -585,6 +585,76 @@ bash_expect ask  '.admin-scripts/ee-migrate.sh staging frobnicate'
 bash_expect ask  'eval .admin-scripts/ee-migrate.sh staging apply --expect=a'
 
 echo ""
+echo -e "${CYAN}--- An ignore file in the command doesn't excuse reading the secret ---${NC}"
+bash_expect deny 'cat .env .gitignore'
+bash_expect deny 'cat .gitignore .env'
+bash_expect deny 'cat .gitignore; cat .env'
+bash_expect deny 'echo .env >> .gitignore && cat .env'
+bash_expect deny 'grep KEY .env .gitignore'
+bash_expect deny 'grep -f .env .gitignore'
+bash_expect deny 'cat .env | grep -F x .gitignore'
+bash_expect deny 'cat .env >> .gitignore'
+bash_expect deny 'echo "$(cat .env)" >> .gitignore'
+bash_expect deny 'echo "$(<.env)" >> .gitignore'
+bash_expect deny 'echo x < .env >> .gitignore'
+bash_expect deny 'cat "; echo " .env " >> .gitignore; "'
+bash_expect deny "echo \$'\\'' ; cat .env ; echo \$'\\'' >> .gitignore"
+bash_expect deny "sed 'r .env' .gitignore"
+bash_expect deny 'tee -a .gitignore < .env'
+bash_expect deny $'cat >> .gitignore <<EOF\n$(cat .env)\nEOF'
+bash_expect deny $'cat > .gitignore <<\'EOF\'\nx\nEOF\ncat .env'
+bash_expect none 'echo .env >> .gitignore'
+bash_expect none 'grep .env .gitignore'
+bash_expect none 'grep -qxF .env .gitignore || echo .env >> .gitignore'
+bash_expect none 'grep -n -e .env -e .env.local .gitignore .dockerignore'
+bash_expect none 'printf "%s\n" .env .env.local >> .gitignore; cat .gitignore'
+bash_expect none 'echo .env | tee -a .gitignore'
+bash_expect none 'cat .gitignore | grep -F .env'
+bash_expect none $'cat >> .gitignore <<EOF\n.env\n*.pem\nEOF'
+bash_expect none $'cat >> .gitignore <<\'EOF\'\n.env\n*.pem\nEOF'
+bash_expect ask  'git rm --cached .env && echo .env >> .gitignore'
+bash_expect ask  "sed -i '' '/^\\.env\$/d' .gitignore"
+
+echo ""
+echo -e "${CYAN}--- Changing the safety configuration with any tool asks ---${NC}"
+bash_expect ask "python3 -c \"open('.claude/hooks/safety-guard.sh','w')\""
+bash_expect ask "python3 -c \"open('ai-config.conf','w')\""
+bash_expect ask "node -e \"fs.writeFileSync('.claude/settings.json','{}')\""
+bash_expect ask 'cd .claude && python3 -c "open(\"hooks/x\",\"w\")"'
+bash_expect ask 'cd .claude && rm settings.json'
+bash_expect ask 'cd ./.claude/hooks/ && ln -sf /dev/null safety-guard.sh'
+bash_expect ask '(cd "$CLAUDE_PROJECT_DIR/.claude"; truncate -s 0 settings.json)'
+bash_expect ask 'truncate -s 0 .claude/settings.local.json'
+bash_expect ask 'git checkout -- .claude/settings.json'
+bash_expect ask 'cat x | dd of=.claude/hooks/safety-guard.sh'
+bash_expect ask 'ls .claude/hooks | xargs -I{} unlink .claude/hooks/{}'
+bash_expect ask 'find .claude/hooks -name "*.sh" -delete'
+bash_expect ask "sed -n 'w .claude/settings.json' x"
+bash_expect ask "awk '{print > \".claude/settings.json\"}' x"
+bash_expect ask 'sort x -o ai-config.conf'
+bash_expect ask 'git diff --output=ai-config.conf'
+bash_expect ask 'uniq x ai-config.conf'
+bash_expect ask 'echo x > .cla"ude"/settings.json'
+bash_expect ask 'chmod -x .claude//hooks/safety-guard.sh'
+bash_expect ask 'rm -rf .claude'
+bash_expect ask 'cat $(rm .claude/hooks/safety-guard.sh)'
+bash_expect ask 'env -C .claude rm settings.json'
+bash_expect ask 'git -C .claude restore .'
+bash_expect none 'git -C .claude status'
+payload_expect ask "a shell already inside .claude/hooks" "$(jq -n '{tool_name:"Bash", cwd:"/p/.claude/hooks", tool_input:{command:"truncate -s 0 safety-guard.sh"}}')"
+payload_expect none "reading inside .claude/hooks" "$(jq -n '{tool_name:"Bash", cwd:"/p/.claude/hooks", tool_input:{command:"cat safety-guard.sh | head -5"}}')"
+bash_expect none 'cat .claude/settings.json | jq .hooks'
+bash_expect none 'cd .claude && ls -la && cat settings.json'
+bash_expect none 'cat .claude/hooks/safety-guard.sh 2>/dev/null | wc -l'
+bash_expect none "grep -n 'deny' .claude/settings.local.json; sed -n '1,20p' ai-config.conf"
+bash_expect none 'for f in .claude/hooks/*.sh; do head -3 "$f"; done'
+bash_expect none '[ -f ai-config.conf ] && echo yes || echo no'
+bash_expect none 'bash -n .claude/hooks/safety-guard.sh'
+bash_expect none 'git diff .claude/settings.json'
+bash_expect none 'git add ai-config.conf && git commit -m "Update ai-config.conf"'
+bash_expect none 'cd .claude/skills/noslop && npm test'
+
+echo ""
 echo -e "${CYAN}================================${NC}"
 echo -e "  ${GREEN}PASS${NC}: $PASS"
 echo -e "  FAIL: $FAIL"
