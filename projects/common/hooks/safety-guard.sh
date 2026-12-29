@@ -449,7 +449,8 @@ secret_scan() {
 
 # shell_words — the words of the command on stdin, one per line, quotes and backslashes removed
 # the way the shell does, so "my dir/app.log" stays one word. Each is prefixed with G when it
-# holds an unquoted wildcard or brace, which the shell expands, else with L.
+# holds an unquoted wildcard or brace, which the shell expands, else with L. Comments are
+# skipped. A last line "Uopen" means a quote never closed, so the words can't be trusted.
 shell_words() {
   LC_ALL=C awk '
     function flush() { if (w != "") print (g ? "G" : "L") w; w = ""; g = 0 }
@@ -458,14 +459,18 @@ shell_words() {
       for (i = 1; i <= n; i++) {
         c = substr($0, i, 1)
         if (q == "\047") { if (c == q) q = ""; else w = w c }
-        else if (c == "\\") { i++; w = w substr($0, i, 1) }
+        else if (c == "\\") { if (i == n) joined = 1; i++; w = w substr($0, i, 1) }
         else if (q == "\"") { if (c == q) q = ""; else w = w c }
         else if (c == "\047" || c == "\"") q = c
+        # A comment starts only where a word would: not after "\ " or a joined line.
+        else if (c == "#" && w == "" && !(i == 1 && cont) && (i == 1 || substr($0, i - 1, 1) ~ /[ \t;&|()]/)) break
         else if (c ~ /[ \t;&|()<>`]/) flush()
         else { if (c ~ /[*?{[]/) g = 1; w = w c }
       }
-      flush()
-    }'
+      cont = joined; joined = 0
+      if (!cont) flush()   # a line ending in a backslash carries on in the next
+    }
+    END { flush(); if (q != "") print "Uopen" }'
 }
 
 # drop_heredocs — the command on stdin without its heredoc bodies, whose wildcards the shell
@@ -528,17 +533,21 @@ expand_braces() {
 }
 
 # expand_glob <word> — the paths a wildcard reaches. zsh follows ** into subfolders and bash
-# doesn't by default, so ** is always followed.
+# doesn't by default, so ** is always followed. Prints "//pid N" for the search it runs, so the
+# caller can stop it, and "//end" once every path is out.
 expand_glob() {
   local w="$1" base pat
   if [[ "$w" == *'**'* ]]; then
     base="${w%%[*?[]*}"
     case "$base" in */*) base="${base%/*}/" ;; *) base="./"; w="./$w" ;; esac
     pat="${w//\*\*\//*}"
-    find "$base" -type f -path "$pat" 2>/dev/null | head -n $((SCAN_MAX_NAMED + 1))
+    find "$base" \( -type f -o -type l \) -path "$pat" 2>/dev/null &
   else
-    compgen -G "$w" 2>/dev/null | head -n $((SCAN_MAX_NAMED + 1))
+    compgen -G "$w" 2>/dev/null &
   fi
+  printf '//pid %s\n' "$!"
+  wait "$!"
+  printf '//end\n'
 }
 
 # content_secret_hits — count credential-shaped lines in text on stdin.
@@ -1090,6 +1099,8 @@ excluded_only() {
   # Only for a search tool that honours these flags, and never once "--" ends the options
   # (after it, "--exclude=x" is just a file name).
   [[ "$rest" =~ $search_re ]] || return 1
+  # A name with its quotes removed may not appear as written, which isn't an exclusion.
+  [[ "$rest" == *"$tok"* ]] || return 1
   [[ "$rest" =~ [[:space:]]--([[:space:]]|$) ]] && return 1
   for flag in "--exclude=" "--exclude " "--exclude-dir=" "--exclude-dir " "-g !" "--glob=!" "--glob !" "--iglob=!" "--iglob !"; do
     for q in "" "'" '"'; do rest="${rest//"$flag$q$tok"/ }"; done
@@ -1254,20 +1265,43 @@ if m "$READ_VERBS"; then
   too_many() {
     decide deny "Blocked by ai-config safety guard: this command names more files than can be checked for credentials at once. Splitting it into smaller commands, or a narrower wildcard, is fine: each file is then checked."
   }
-  SCAN_LIST=() seen_files=$'\n'
+  SCAN_LIST=() seen_files=$'\n' reached=""
+  # add_scan_file <path> [reached] — "reached" marks a file the command doesn't name as
+  # written (a wildcard, a quoted name), which the path check above can't have seen.
   add_scan_file() {
     [[ -f "$1" && "$seen_files" != *$'\n'"$1"$'\n'* ]] || return 0
     seen_files+="$1"$'\n'
     SCAN_LIST+=("$1")
+    [[ -z "${2:-}" ]] || reached+="$1"$'\n'
     [[ ${#SCAN_LIST[@]} -le $SCAN_MAX_NAMED ]] || too_many
+  }
+  # add_glob_files <word> — every file the wildcard reaches. Denied when that takes more than
+  # about 4 seconds over the whole command: a hook that times out lets the command run.
+  _glob_start=$SECONDS
+  add_glob_files() {
+    local g pid="" ended=""
+    while IFS= read -r -t 2 g; do
+      case "$g" in
+        "//pid "*) pid="${g#//pid }" ;;
+        //end) ended=1; break ;;
+        *) if [[ ${#SCAN_LIST[@]} -ge $SCAN_MAX_NAMED ]]; then break; fi
+           add_scan_file "$g" reached ;;
+      esac
+      [[ $((SECONDS - _glob_start)) -lt 4 ]] || break
+    done < <(expand_glob "$1")
+    [[ -z "$ended" ]] || return 0
+    [[ "$pid" =~ ^[0-9]+$ ]] && kill "$pid" 2>/dev/null
+    too_many
   }
   # Each word below starts with G (the shell expands its wildcards) or L (a literal name).
   # A shell given a string or a heredoc (bash -c "cat *.log") expands what is inside it too.
   _glob_src="$(printf '%s\n' "$cmd" | drop_heredocs)"
-  _inner="" _inner_re='(^|[^a-z0-9_.-])(bash|sh|zsh|dash|ksh|eval)([^a-z0-9_.-]|$)'
-  if [[ "$(lower "$_glob_src")" =~ $_inner_re ]]; then
+  _shell_words="$(printf '%s\n' "$_glob_src" | shell_words)"
+  _inner="" _inner_re='(^|[^a-z0-9_.-])(bash|sh|zsh|dash|ksh|ash|fish|busybox|eval|source)([^a-z0-9_.-]|$)|(^|[;&|({`])[[:space:]]*\.[[:space:]]'
+  _flat="$(lower "$_glob_src")"
+  if [[ "${_flat//$'\n'/;}" =~ $_inner_re ]]; then
     _inner="$cmd"
-  elif [[ "$_glob_src" == *'"'*'$('* || "$_glob_src" == *'"'*'`'* ]]; then
+  elif [[ "$_glob_src" == *'$('* || "$_glob_src" == *'`'* || "$_shell_words" == *Uopen ]]; then
     _inner="$_glob_src"   # "$(cat *.log)" expands inside its double quotes
   fi
   while IFS= read -r tok; do
@@ -1275,6 +1309,8 @@ if m "$READ_VERBS"; then
     [[ -n "$tok" ]] || continue
     [[ "$STAGE_ONLY_TOKS" == *" $(lower "$tok") "* ]] && continue
     excluded_only "$tok" "$cmd" && continue
+    _as=""
+    [[ "$cmd" == *"$tok"* ]] || _as=reached
     tok="${tok//\$\{HOME\}/$HOME}"
     tok="${tok//\$HOME/$HOME}"
     # shellcheck disable=SC2088  # a literal ~ from the command text, expanded here
@@ -1287,17 +1323,24 @@ if m "$READ_VERBS"; then
         for _d in ${CD_DIRS[@]+"${CD_DIRS[@]}"}; do _cands+=("$_d/$_w"); done
       fi
       for _f in "${_cands[@]}"; do
-        add_scan_file "$_f"
+        if [[ "$_w" == "$tok" ]]; then add_scan_file "$_f" "$_as"; else add_scan_file "$_f" reached; fi
         [[ "$_kind" == G && "$_f" == *[*?[]* ]] || continue
-        while IFS= read -r _g; do add_scan_file "$_g"; done <<< "$(expand_glob "$_f")"
+        add_glob_files "$_f"
       done
     done <<< "$_words"
   done <<EOF
 $({ printf '%s\n' "$cmd" | tr -c 'A-Za-z0-9._/~*@+:%-' '\n' | sed 's/^/L/'
-    printf '%s\n' "$_glob_src" | shell_words
+    printf '%s\n' "$_shell_words"
     [[ -z "$_inner" ]] || printf '%s\n' "$_inner" | tr ' \t;&|()<>`="'"'" '\n' | sed 's/^/G/'
   } | LC_ALL=C awk 'length($0) > 1 && !seen[$0]++')
 EOF
+
+  if [[ -n "$reached" ]]; then
+    while IFS= read -r _f; do
+      [[ -n "$_f" ]] && is_secret_path "$_f" \
+        && decide deny "Blocked by ai-config safety guard: this command would read '${_f##*/}', which $SECRET_REASON"
+    done <<< "$(lower "$reached")"
+  fi
 
   if [[ ${#SCAN_LIST[@]} -gt 0 ]]; then
     # One pass over all the files picks out those with a word worth the full scan, so a

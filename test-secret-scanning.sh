@@ -392,6 +392,26 @@ for _c in 'echo "*"; cat *' $'bash <<\'EOF\'\ncat *.log\nEOF' $'cat <<\'EOF\'\nh
           $'cat <<A\n$(true)\nx <<B\nA\ncat *.log\nB' $'cat <<EOF-1\nhi\nEOF-1\ncat *.log\nEOF'; do
   assert_eq "denied: ${_c//$'\n'/ / }" "deny" "$(decision Bash "$(bash_of "$_c")")"
 done
+# Names the shell reads differently from the raw text, and other ways a wildcard gets run.
+mkdir -p "$WORK/linked"; ln -s ../storage/logs/laravel.log "$WORK/linked/l.log"
+echo "ACCOUNT=someone" > "$WORK/.env"
+for _c in 'grep forge "with space/app.log"' 'grep forge "storage/logs/"*.log' 'cat .en*' 'cat .e"n"v' \
+          $'# don\'t stop\ncat *.log' $'# don\'t\ncat *.log\n# won\'t' \
+          'cat x\ #y *.log' $'cat x\\\n#y *.log' $'cat stor\\\nage/logs/*.log' 'cat linked/**/*.log' \
+          $'source /dev/stdin <<\'EOF\'\ncat *.log\nEOF' $'. /dev/stdin <<\'EOF\'\ncat *.log\nEOF'; do
+  assert_eq "denied: ${_c//$'\n'/ / }" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+assert_eq "allowed: a wildcard next to an env template" "allow" "$(decision Bash "$(bash_of 'cat storage/logs/cl*.log .env.example')")"
+rm -rf "$WORK/linked" "$WORK/.env"
+
+# A wildcard that takes too long to resolve is denied: the hook's timeout would let it through.
+mkdir -p "$WORK/slowbin"
+printf '#!/bin/sh\nexec sleep 8\n' > "$WORK/slowbin/find"; chmod +x "$WORK/slowbin/find"
+_t0=$SECONDS
+assert_eq "a wildcard too slow to resolve is denied" "deny" \
+  "$(PATH="$WORK/slowbin:$PATH" decision Bash "$(bash_of 'cat storage/**/*.zzz storage/**/*.yyy storage/**/*.xxx')")"
+assert_true "and well inside the hook's timeout" test $((SECONDS - _t0)) -lt 7
+rm -rf "$WORK/slowbin"
 rm -f "$WORK/dirty.log"
 rm -rf "$WORK/many" "$WORK/home" "$WORK/deep" "$WORK/with space" "$WORK/clean"
 
