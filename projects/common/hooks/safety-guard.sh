@@ -1532,7 +1532,7 @@ function seg_expand(W, WK, m,   N, NK, nm, i, j, k, v, P, np) {
   }
   for (i = 1; i <= nm; i++) { W[i] = N[i]; WK[i] = NK[i] }
   for (i = nm + 1; i <= m; i++) { delete W[i]; delete WK[i] }
-  return nm
+  return env_split(W, WK, nm)
 }
 
 # ---- walk: split into simple commands; "local" finds remote invocations, "remote" classifies
@@ -1557,6 +1557,7 @@ function walk(s, level, sinp, skind, depth,    T, K, B, n, t, W, WK, m, prev, hb
     if (m > 0) {
       if (hk == "" && prev != "|" && skind != "") { hb = sinp; hk = skind }
       m = seg_expand(W, WK, m)
+      if (level == "remote" && ENV_ODD) return res_d("opaque", "an env -S string the guard cannot read")
       if (m > 0) {
         if (level == "local") local_seg(W, WK, m, hb, hk, depth)
         else { cls = remote_seg(W, WK, m, prev, hb, hk, out, depth); if (RANK[cls] > RANK[worst]) { worst = cls; wd = CD } }
@@ -1570,7 +1571,8 @@ function walk(s, level, sinp, skind, depth,    T, K, B, n, t, W, WK, m, prev, hb
   return worst
 }
 
-# Wrappers that run the next word as the command. Sets WRAP_SHELL for sudo -i / -s.
+# Wrappers that run the next word as the command. Sets WRAP_SHELL for sudo -i / -s, and
+# WRAP_SPLIT to the word holding env's -S option (env_split has replaced it by then).
 function skip_wrappers(W, m, i,   b) {
   while (i <= m) {
     if (W[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { i++; continue }
@@ -1580,7 +1582,15 @@ function skip_wrappers(W, m, i,   b) {
       while (i <= m && W[i] ~ /^-/) { if (W[i] ~ /^-[a-zA-Z]*[is]$/ && W[i] !~ /^--/) WRAP_SHELL = 1; if (W[i] ~ /^-[ugChpDrtU]$/) i++; i++ }
       continue
     }
-    if (b == "env") { i++; while (i <= m && (W[i] ~ /^-/ || W[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) { if (W[i] ~ /^-[uSC]$/) i++; i++ }; continue }
+    if (b == "env") {
+      i++
+      while (i <= m && (W[i] ~ /^-/ || W[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) {
+        if (W[i] ~ /^-[i0v]*S/ || W[i] ~ /^--s/) { WRAP_SPLIT = i; return m + 1 }
+        if (W[i] ~ /^-[i0v]*[uCPa]$/ || W[i] ~ /^--[cua][a-z0-9-]*$/) i++   # these take a value
+        i++
+      }
+      continue
+    }
     if (b == "command" && W[i + 1] ~ /^-[vV]$/) return m + 1
     if (isin(b, "nohup time command exec builtin nice ionice stdbuf chronic")) { i++; while (i <= m && W[i] ~ /^-/) { if (W[i] == "-n" || W[i] == "-c") i++; i++ }; continue }
     if (b == "timeout") { i++; while (i <= m && W[i] ~ /^-/) { if (W[i] ~ /^-[sk]$/) i++; i++ }; i++; continue }
@@ -1588,6 +1598,55 @@ function skip_wrappers(W, m, i,   b) {
     break
   }
   return i
+}
+# env -S 'cmd args' splits its string into words of its own: put them in its place, so every
+# check sees the command that runs. ENV_ODD: an escape, variable or comment in the string, which
+# is read as well as it can be but never counted as only reading.
+function env_words(s, N, nm,   i, len, c, q, w, inw) {
+  len = length(s); q = ""; w = ""; inw = 0
+  for (i = 1; i <= len; i++) {
+    c = substr(s, i, 1)
+    if (c == "$" || c == "\001") ENV_ODD = 1
+    if (c == "\\") {
+      ENV_ODD = 1; c = substr(s, ++i, 1)
+      if (c == "c" && q == "") break
+      if (q == "" && index("_fnrtv", c)) { if (inw) N[++nm] = w; w = ""; inw = 0; continue }
+      w = w (c == "_" ? " " : c); inw = 1; continue
+    }
+    if (q != "") { if (c == q) q = ""; else w = w c; continue }
+    if (c == Q1 || c == "\"") { q = c; inw = 1; continue }
+    if (c ~ /[ \t\n]/) { if (inw) N[++nm] = w; w = ""; inw = 0; continue }
+    if (c == "#" && !inw) { ENV_ODD = 1; break }
+    w = w c; inw = 1
+  }
+  if (inw) N[++nm] = w
+  return nm
+}
+function env_split(W, WK, m,   N, r, i, j, a, v, nm, keep, sh, xa) {
+  for (i = 1; i <= m; i++) if (lc(bname(W[i])) == "env") break
+  if (i > m) return m
+  sh = WRAP_SHELL; xa = WRAP_XARGS
+  for (r = 0; r < 6; r++) {
+    WRAP_SPLIT = 0; skip_wrappers(W, m, kw_skip(W, m))
+    if (!WRAP_SPLIT) break
+    if (r == 5) { ENV_ODD = 1; break }
+    split("", N); nm = 0; j = WRAP_SPLIT; a = W[j]
+    for (i = 1; i < j; i++) N[++nm] = W[i]
+    if (a ~ /^--/) v = (i = index(a, "=")) ? substr(a, i + 1) : ((j < m) ? W[++j] : "")
+    else {
+      i = index(a, "S"); v = substr(a, i + 1)
+      if (i > 2) N[++nm] = substr(a, 1, i - 1)
+      if (v == "" && j < m) v = W[++j]
+    }
+    nm = env_words(v, N, nm)
+    for (i = j + 1; i <= m; i++) N[++nm] = W[i]
+    keep = "w"; for (i = 1; i <= m; i++) if (WK[i] == "x") keep = "x"
+    for (i = 1; i <= nm; i++) { W[i] = N[i]; WK[i] = (keep == "x" && N[i] ~ /[$`]/) ? "x" : "w" }
+    for (i = nm + 1; i <= m; i++) { delete W[i]; delete WK[i] }
+    m = nm
+  }
+  WRAP_SHELL = sh; WRAP_XARGS = xa
+  return m
 }
 function shell_string(W, i, m, anywhere,   j, a) {
   SHS_FOUND = 0; SHS_SCRIPT = 0
@@ -1646,7 +1705,7 @@ function collect(s, depth,   T, K, B, Q, W, WK, n, t, m, op, opi, tg, prev, k, s
         else if (!SHS_SCRIPT && (SHK[g] == "heredoc" || SHK[g] == "herestring")) { SSH[g] = SB[g]; collect(SB[g], depth + 1) }
       } else if (c == "eval") { SSH[g] = joinw(W, i + 1, m); collect(SSH[g], depth + 1) }
     }
-    if (t <= n) { prev = T[t]; g = ++SEG_N; SRN[g] = 0 }
+    if (t <= n) { prev = T[t]; k = g; g = ++SEG_N; SRN[g] = 0; SBEF[g] = k }   # k: the one before it
     m = 0; split("", W); split("", WK)
   }
   for (k = s0 + 1; k <= s1; k++) collect(SUBS[k], depth + 1)
@@ -1714,6 +1773,8 @@ function sed_script(p,   i, len, c, d) {
 }
 function sed_parse(W, i, m,   j, k, a, ch, v, script, have, first, nop, endo) {
   SED_W = 0; SED_R = 0; SED_F = 0; SED_S = ""; have = 0; nop = 0; script = ""; endo = 0
+  # Editing in place counts wherever it stands, even where it looks like another option's value.
+  for (j = i + 1; j <= m; j++) if (W[j] ~ /^-[nrEuszl0-9]*[iI]/ || W[j] ~ /^--i/) { SED_W = 1; return }
   for (j = i + 1; j <= m; j++) {
     a = W[j]
     if (!endo && a == "--") { endo = 1; continue }
@@ -1726,9 +1787,14 @@ function sed_parse(W, i, m,   j, k, a, ch, v, script, have, first, nop, endo) {
       for (k = 2; k <= length(a); k++) {
         ch = substr(a, k, 1)
         if (index("nrEusz", ch)) continue
-        if (ch != "e" && ch != "l") { SED_W = 1; return }   # -i, -f, unknown
+        if (ch == "l") {   # GNU: a line length follows; BSD: a flag on its own
+          if (k == length(a)) { if (W[j + 1] ~ /^[0-9]+$/) j++ }
+          else while (substr(a, k + 1, 1) ~ /[0-9]/) k++
+          continue
+        }
+        if (ch != "e") { SED_W = 1; return }   # -f, unknown
         v = (k < length(a)) ? substr(a, k + 1) : W[++j]
-        if (ch == "e") { script = script (have ? "\n" : "") v; have = 1 }
+        script = script (have ? "\n" : "") v; have = 1
         break
       }
       continue
@@ -1846,8 +1912,28 @@ function reads_files(c, W, i, m,   j, k, a, ch, v, pat, search, endo) {
   }
   return NOPND > (pat ? 1 : 0)
 }
+# less_logs — less -o / -O / --log-file copies its input to a file (macOS's more is less).
+function less_logs(W, i, m,   j, k, a, ch) {
+  for (j = i + 1; j <= m; j++) {
+    a = W[j]
+    if (a == "--") return 0
+    if (lc(a) ~ /^--log/) return 1
+    if (a !~ /^-[^-]/) continue
+    for (k = 2; k <= length(a); k++) {
+      ch = substr(a, k, 1)
+      if (ch == "o" || ch == "O") return 1
+      if (index("kpPtTD", ch)) { ch = index(substr(a, k), "$"); if (!ch) break; k += ch - 1 }   # its text, up to a "$"
+    }
+  }
+  return 0
+}
+function tree_writes(W, i, m,   j) {
+  for (j = i + 1; j <= m; j++) if (W[j] ~ /^-[a-zA-Z0-9]*o/ || W[j] ~ /^--ou/) return 1
+  return 0
+}
 # content_writes — true when a command that normally only prints would write or run something.
 function content_writes(c, W, i, m,   j) {
+  if (c == "less" || c == "more") return less_logs(W, i, m)
   if (c == "sed") { sed_parse(W, i, m); return SED_W }
   if (c ~ /awk$/) { awk_parse(W, i, m); return AWK_W }
   for (j = i + 1; j <= m; j++) {
@@ -1885,7 +1971,8 @@ function git_risky_args(W, j, m,   s, k, a) {
 }
 
 # ---- mode "ignore": the command without the names it only writes to, or looks for in, an
-# ignore file. One line per remaining segment, after the sed scripts that edit an ignore file.
+# ignore file. One line per remaining segment, after the sed scripts that edit an ignore file and
+# the words that may name a file another command opens.
 function is_ignore_file(p) { return bname(p) ~ /^\.(git|docker|prettier|eslint|npm|stylelint)?ignore$/ || bname(p) == ".gitattributes" }
 function out_to_ignore(g,   k, op, ok) { # 1: writes only to ignore files; 0: writes nowhere; -1: elsewhere
   ok = 0
@@ -1903,12 +1990,50 @@ function tee_to_ignore(g,   W, WK, m, i, j, n) {
   for (j = i + 1; j <= m; j++) { if (W[j] ~ /^-/) continue; if (!is_ignore_file(W[j])) return 0; n++ }
   return n > 0
 }
+# names_an_ignore — segment g reads or writes an ignore file, or takes the output of one that does.
+function names_an_ignore(g,   k) {
+  for (k = 1; k <= SC[g]; k++) if (is_ignore_file(SW[g, k]) || (SW[g, k] ~ /[$`]/ && SW[g, k] ~ /ignore/)) return 1
+  for (k = 1; k <= SRN[g]; k++) if (is_ignore_file(SRT[g, k])) return 1
+  return (g in SSH) && SSH[g] ~ /ignore/
+}
+# text_only — a command that treats what is piped in as text, never as the names of files to open.
+function text_only(c, W, i, m,   j) {
+  for (j = i + 1; j <= m; j++) if (W[j] ~ /^--files0/) return 0
+  if (isin(c, "wc tee pbcopy echo printf true false : test [ exit return")) return 1
+  if (c == "git") return W[i + 1] == "check-ignore"
+  return isin(c, CONTENT_CMD) && !content_writes(c, W, i, m)
+}
+# name_is_used — true when a name written to or found in an ignore file may be opened by another
+# command: piped into xargs, a loop or a shell, or put on a command line by $(…).
+function name_is_used(   h, p, k, m, i, j, c, W, WK, xa, subs, takes) {
+  subs = 0; for (k = 1; k <= NSUBS; k++) if (SUBS[k] ~ /ignore/) subs = 1
+  for (h = 1; h <= SEG_N; h++) {
+    m = load_seg(h, W, WK); if (!m) continue
+    xa = WRAP_XARGS; WRAP_XARGS = 0
+    i = skip_wrappers(W, m, kw_skip(W, m)); takes = WRAP_XARGS; WRAP_XARGS = xa
+    c = (i <= m) ? lc(bname(W[i])) : ""
+    if (isin(c, "read mapfile readarray parallel")) takes = 1
+    if (subs && c != "" && !isin(c, "[ [[ test echo printf exit return cd export local declare readonly git"))
+      for (j = i + 1; j <= m; j++) if (W[j] ~ /[$`]/) return 1
+    p = h
+    if (SPREV[p] == "(" && SPREV[SBEF[p]] == "|") p = SBEF[p]   # | (cmd)
+    if (!takes && (c == "" || SPREV[p] != "|" || text_only(c, W, i, m))) continue
+    if (SPREV[p] != "|") return 1   # its input comes from somewhere this can't follow
+    while (SPREV[p] == "|") {
+      p = SBEF[p]
+      if (!SC[p] || isin(SW[p, 1], "} done fi esac") || names_an_ignore(p)) return 1
+    }
+  }
+  return 0
+}
 function quote_word(w) { gsub(/["\n]/, " ", w); return (w == "" || w ~ /[ \t;&|()<>]/) ? "\"" w "\"" : w }
-function ignore_mode(   g, W, WK, DROP, m, i, j, k, c, out, line, scripts, nf, bad, endo, pats, body) {
-  out = ""; scripts = ""
+function ignore_mode(   g, W, WK, DROP, m, i, j, k, c, out, line, scripts, nf, bad, endo, pats, body, used, names) {
+  out = ""; scripts = ""; names = ""; used = name_is_used()
   for (g = 1; g <= SEG_N; g++) {
     m = load_seg(g, W, WK); split("", DROP); i = kw_skip(W, m); c = W[i]; body = SB[g]
-    if (c == "echo" || c == "printf") {
+    if (used) {   # nothing is exempt, a name given as a search pattern included
+      if (isin(c, "echo printf cat tee grep egrep fgrep rg sed")) names = names " " joinw(W, i + 1, m) " " body
+    } else if (c == "echo" || c == "printf") {
       k = out_to_ignore(g)
       if (k == 1 || (k == 0 && SNEXT[g] == "|" && tee_to_ignore(g + 1))) for (j = i + 1; j <= m; j++) DROP[j] = 1
     } else if ((c == "cat" && i == m && out_to_ignore(g) == 1) || tee_to_ignore(g)) {
@@ -1948,8 +2073,8 @@ function ignore_mode(   g, W, WK, DROP, m, i, j, k, c, out, line, scripts, nf, b
     if (SNEXT[g] == "|") line = line " |"
     out = out substr(line, 2) "\n"
   }
-  gsub(/\n/, " ", scripts)
-  printf "%s\037%s", scripts, out
+  gsub(/\n/, " ", scripts); gsub(/\037/, " ", names)
+  printf "%s\037%s\037%s", scripts, names, out
 }
 
 # ---- mode "commit": what the command stages, and each commit with the paths it takes itself
@@ -2031,6 +2156,7 @@ function readonly_seg(g,   W, WK, m, i, j, c, op, s) {
   m = load_seg(g, W, WK); i = skip_wrappers(W, m, kw_skip(W, m))
   if (i > m) return 1
   c = lc(bname(W[i]))
+  if (c == "tree") return !tree_writes(W, i, m)
   if (isin(c, SAFE_CMD) || isin(c, READONLY_CMD) || c == "[" || c == "[[") return 1
   if (isin(c, CONTENT_CMD) || c == "bat") return !content_writes(c, W, i, m)
   if (c == "find") { for (j = i + 1; j <= m; j++) if (W[j] ~ FIND_WRITES) return 0; return 1 }
@@ -2044,7 +2170,7 @@ function readonly_seg(g,   W, WK, m, i, j, c, op, s) {
 }
 function readonly_mode(   g) {
   for (g = 1; g <= SEG_N; g++) if (!readonly_seg(g)) { print 0; return }
-  print SEG_DEEP ? 0 : 1
+  print ((SEG_DEEP || ENV_ODD) ? 0 : 1)
 }
 
 # ---- local level: find remote invocations
@@ -2430,7 +2556,7 @@ END {
   NEUTRAL = "cd pushd popd true false exit : sleep echo printf test umask wait shopt set export unset alias local readonly return"
   SAFE_CMD = "ls ll pwd whoami id groups hostname uptime date df du free uname which type whereis stat file wc readlink realpath basename dirname nproc lscpu lsb_release md5sum sha1sum sha224sum sha256sum sha384sum sha512sum shasum b2sum cksum tty locale getconf"
   CONTENT_CMD = "cat head tail less more grep egrep fgrep zgrep zcat bzcat xzcat rg ag ack awk gawk mawk sed cut sort uniq strings xxd od hexdump tac nl jq yq diff cmp base64 column fold fmt tr paste join comm journalctl dmesg last lastlog who w ps pgrep top htop lsof netstat ss history"
-  READONLY_CMD = "cd pushd popd pwd true false exit : sleep echo printf test wait return for select case esac in done fi } break continue type tree shellcheck md5"
+  READONLY_CMD = "cd pushd popd pwd true false exit : sleep echo printf test wait return for select case esac in done fi } break continue type shellcheck md5"
   FIND_WRITES = "^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$"
   WP_WRITE = "add update delete set create remove patch reset flush activate deactivate install uninstall toggle run import export generate regenerate clean optimize repair replace search-replace migrate push pull rename edit save enable disable dismiss destroy spam unspam trash untrash approve unapprove recount assign revoke grant upgrade update-db convert empty duplicate move scaffold truncate prune reset-password"
   WP_SAFE = "|core version|core is-installed|core verify-checksums|core check-update|plugin list|plugin status|plugin is-active|plugin is-installed|plugin path|plugin get|plugin verify-checksums|plugin search|theme list|theme status|theme is-active|theme is-installed|theme path|theme get|theme search|cli version|cli info|cli check-update|cli alias list|cli has-command|cron event list|cron schedule list|cron test|site list|rewrite list|language core list|language core is-installed|language plugin list|language plugin is-installed|language theme list|role list|role exists|cap list|sidebar list|widget list|menu list|menu location list|post-type list|post-type get|taxonomy list|taxonomy get|maintenance-mode status|maintenance-mode is-active|db size|db tables|db check|db prefix|db columns|cache type|package list|package path|super-admin list|config path|config has|config is-true|"
@@ -2449,7 +2575,7 @@ END {
   nr = split(ENVIRON["RG_MARKERS"], R, "\n")
   for (k = 1; k <= nr; k++) { if (R[k] == "") continue; p = index(R[k], "\t"); NM++; MC[NM] = substr(R[k], 1, p - 1); MV[NM] = substr(R[k], p + 1) }
   for (a = 1; a <= NM; a++) for (b = a + 1; b <= NM; b++) if (length(MV[b]) > length(MV[a])) { t = MV[a]; MV[a] = MV[b]; MV[b] = t; t = MC[a]; MC[a] = MC[b]; MC[b] = t }
-  BEST = "none"; NSSH = 0; NSUBS = 0
+  BEST = "none"; NSSH = 0; NSUBS = 0; ENV_ODD = 0
   gsub(/\r/, "", S)
   mode = ENVIRON["GW_MODE"]
   if (mode != "remote") {
@@ -2736,13 +2862,16 @@ check_commit() {
 
 # Naming a secret file in an ignore file (echo .env >> .gitignore) or looking it up there
 # (grep .env .gitignore) doesn't read it. IGN_REST is the command without those mentions, one
-# segment per line; a name still in it is used some other way.
+# segment per line; a name still in it is used some other way. IGN_USED holds the names when
+# another command takes them (… | tee -a .gitignore | xargs cat): then nothing is exempt.
 IGNORE_FILE='(^|[[:space:]/;&|"'"'"'])\.(git|docker|prettier|eslint|npm|stylelint)?ignore([[:space:];&|)"'"'"']|$)|\.gitattributes'
-IGN_REST="" IGN_EDITS="" ign_edit=""
+IGN_REST="" IGN_EDITS="" IGN_USED="" ign_edit=""
 if m "$IGNORE_FILE"; then
   _ign="$(printf '%s' "$cmd" | guard_awk ignore)"
   if [[ "$_ign" == *$'\037'* ]]; then
     IGN_EDITS="$(lower "${_ign%%$'\037'*}")"
+    _ign="${_ign#*$'\037'}"
+    IGN_USED="$(lower "${_ign%%$'\037'*}")"
     IGN_REST="$(lower "${_ign#*$'\037'}") "
   fi
 fi
@@ -2803,7 +2932,7 @@ while IFS= read -r tok; do
     break
   fi
 done <<EOF
-$(printf '%s' "$lc_paths" | tr -c 'a-z0-9._/~*@+:%-' '\n')
+$(printf '%s\n%s' "$lc_paths" "$IGN_USED" | tr -c 'a-z0-9._/~*@+:%-' '\n')
 EOF
 
 # Each may follow a wrapper (env, nice, timeout 5 …) or be given by its path (/bin/cat).

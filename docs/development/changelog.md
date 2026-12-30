@@ -12,6 +12,8 @@ What changed and why, newest first. For every commit, run `git log --oneline` in
 - **The safety guard checks every file a command would read.** Wildcards, `~`, quoted names, names built from
   variables, and files listed after the first are all followed. If the check can't finish in eight seconds, the
   command is refused instead of let through.
+- **Fewer ways around the guard's own protection.** `env -S`, `sed -l -i`, `tree -o` and `less -O` now ask before
+  changing its files, and a secret's name written to `.gitignore` can't be piped on to a command that opens it.
 - **`ai-config.allow`: files you vouch for.** List a file the guard blocks by name but that holds no secret, and
   Claude can read it. Its content is still scanned, and Claude can't change the list. See
   [How it keeps you safe](../guides/safety.md).

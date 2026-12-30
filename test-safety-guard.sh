@@ -614,6 +614,28 @@ bash_expect none $'cat >> .gitignore <<EOF\n.env\n*.pem\nEOF'
 bash_expect none $'cat >> .gitignore <<\'EOF\'\n.env\n*.pem\nEOF'
 bash_expect ask  'git rm --cached .env && echo .env >> .gitignore'
 bash_expect ask  "sed -i '' '/^\\.env\$/d' .gitignore"
+# Another command that takes the name as a file to open ends the exemption.
+bash_expect deny 'echo .env | tee -a .gitignore | xargs cat'
+bash_expect deny 'echo .env | tee .gitignore | env cat | env xargs cat'
+bash_expect deny 'grep .env .gitignore | xargs cat'
+bash_expect deny 'grep -m1 .env .gitignore | xargs cat'
+bash_expect deny 'cat .gitignore | grep -F .env | xargs cat'
+bash_expect deny '(grep .env .gitignore) | xargs cat'
+bash_expect deny '{ grep .env .gitignore; } | xargs cat'
+bash_expect deny 'grep .env .gitignore | (xargs cat)'
+bash_expect deny 'echo .env >> .gitignore; xargs cat < .gitignore'
+bash_expect deny 'echo .env >> .gitignore && cat .gitignore | xargs cat'
+bash_expect deny 'echo .env | tee -a .gitignore | while read f; do cat "$f"; done'
+bash_expect deny 'while read f; do cat $f; done < <(grep .env .gitignore)'
+bash_expect deny "echo .env | tee -a .gitignore | sed 's/^/cat /' | sh"
+bash_expect deny 'cat $(grep .env .gitignore)'
+bash_expect deny 'for f in $(grep .env .gitignore); do cat $f; done'
+bash_expect deny 'f=$(grep .env .gitignore); cat $f'
+bash_expect none 'echo .env | tee -a .gitignore | wc -l'
+bash_expect none 'echo .env | tee -a .gitignore > /dev/null'
+bash_expect none 'grep .env .gitignore | head -3'
+bash_expect none 'echo .env >> .gitignore; git ls-files | xargs wc -l'
+bash_expect none 'cd "$ROOT" && echo .env >> .gitignore && cat "$ROOT/.gitignore"'
 
 echo ""
 echo -e "${CYAN}--- Changing the safety configuration with any tool asks ---${NC}"
@@ -640,6 +662,50 @@ bash_expect ask 'rm -rf .claude'
 bash_expect ask 'cat $(rm .claude/hooks/safety-guard.sh)'
 bash_expect ask 'env -C .claude rm settings.json'
 bash_expect ask 'git -C .claude restore .'
+# -l takes a number in GNU sed and nothing in BSD sed, so it must not hide the option after it.
+bash_expect ask "sed -l -i '' s/a/b/ .claude/hooks/safety-guard.sh"
+bash_expect ask "sed -li '' s/a/b/ .claude/hooks/safety-guard.sh"
+bash_expect ask "sed -l 5 -i s/a/b/ .claude/hooks/safety-guard.sh"
+bash_expect ask "sed -e p -l -i.bak .claude/hooks/safety-guard.sh"
+bash_expect ask "sed -l 'w .claude/hooks/safety-guard.sh' x"
+bash_expect ask 'sed s/a/b/ .claude/hooks/safety-guard.sh -I .bak'
+bash_expect ask 'sed s/a/b/ .claude/hooks/safety-guard.sh --in-place=.bak'
+# env -S splits its string into the command to run.
+bash_expect ask "env -S 'cp /tmp/x .claude/hooks/safety-guard.sh'"
+bash_expect ask "env -S'cp /tmp/x .claude/hooks/safety-guard.sh'"
+bash_expect ask "env -iS 'cp /tmp/x .claude/hooks/safety-guard.sh'"
+bash_expect ask "env --split-string='cp /tmp/x .claude/hooks/safety-guard.sh'"
+bash_expect ask "env --split-string 'cp /tmp/x .claude/hooks/safety-guard.sh'"
+bash_expect ask "env -S 'cp /tmp/x' .claude/hooks/safety-guard.sh"
+bash_expect ask "env -S 'cp\\_/tmp/x\\_.claude/hooks/safety-guard.sh'"
+bash_expect ask "env -S 'sed #' -i s/a/b/ .claude/hooks/safety-guard.sh"
+bash_expect ask "env -S '-i A=1 cp /tmp/x .claude/hooks/safety-guard.sh'"
+bash_expect ask "sudo env -S 'rm .claude/hooks/safety-guard.sh'"
+bash_expect ask "env -S \"env -S 'rm .claude/hooks/safety-guard.sh'\""
+bash_expect ask "bash -c \"env -S 'rm .claude/hooks/safety-guard.sh'\""
+bash_expect ask 'env -P /bin/cat rm .claude/hooks/safety-guard.sh'
+bash_expect ask 'env --chdir cat rm .claude/hooks/safety-guard.sh'
+bash_expect ask 'tree -o .claude/hooks/safety-guard.sh'
+bash_expect ask 'tree -ao .claude/hooks/safety-guard.sh src'
+bash_expect ask 'tree --output=.claude/hooks/safety-guard.sh'
+bash_expect ask 'tree --output .claude/hooks/safety-guard.sh'
+bash_expect ask 'echo x | less -o .claude/hooks/safety-guard.sh'
+bash_expect ask 'echo x | less -O .claude/hooks/safety-guard.sh'
+bash_expect ask 'echo x | less -NO.claude/hooks/safety-guard.sh'
+bash_expect ask 'echo x | less --log-file=.claude/hooks/safety-guard.sh'
+bash_expect ask 'echo x | less --LOG-FILE .claude/hooks/safety-guard.sh'
+bash_expect ask 'echo x | more -O .claude/hooks/safety-guard.sh'
+bash_expect none 'sed -n 1,5p .claude/hooks/safety-guard.sh'
+bash_expect none 'sed -l 5 -n 1,5p .claude/hooks/safety-guard.sh'
+bash_expect none 'sed -l -n 1,5p .claude/hooks/safety-guard.sh'
+bash_expect none "sed -n -e 's/i/I/p' .claude/hooks/safety-guard.sh"
+bash_expect none "env -S 'cat .claude/hooks/safety-guard.sh'"
+bash_expect none "env -S 'head -5' .claude/hooks/safety-guard.sh"
+bash_expect none 'env -u FOO cat .claude/hooks/safety-guard.sh'
+bash_expect none 'tree .claude/hooks'
+bash_expect none 'tree -a -L 2 --noreport .claude/hooks'
+bash_expect none 'less -N -R .claude/hooks/safety-guard.sh'
+bash_expect none 'less -pfoo .claude/hooks/safety-guard.sh'
 bash_expect none 'git -C .claude status'
 payload_expect ask "a shell already inside .claude/hooks" "$(jq -n '{tool_name:"Bash", cwd:"/p/.claude/hooks", tool_input:{command:"truncate -s 0 safety-guard.sh"}}')"
 payload_expect none "reading inside .claude/hooks" "$(jq -n '{tool_name:"Bash", cwd:"/p/.claude/hooks", tool_input:{command:"cat safety-guard.sh | head -5"}}')"
