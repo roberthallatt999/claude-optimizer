@@ -306,7 +306,7 @@ assert_eq "cd sub; cat a clean file is allowed" "allow" \
   "$(decision Bash "$(bash_of 'cd cdsub; cat clean.txt')")"
 rm -rf "$WORK/cdsub"
 
-# A setup README documenting env vars by name, as member-site's does.
+# A setup README documenting env vars by name, as many sites' do.
 printf '# Setup\n\n   DB_NAME=database_name\n   DB_USER=database_user\n   DB_PASSWORD=database_password\n' \
   > "$WORK/SETUP.md"
 assert_eq "DB_PASSWORD=database_password is a placeholder" "allow" "$(decision Read "$(read_of SETUP.md)")"
@@ -413,7 +413,7 @@ assert_eq "a wildcard too slow to resolve is denied" "deny" \
 assert_true "and well inside the hook's timeout" test $((SECONDS - _t0)) -lt 7
 rm -rf "$WORK/slowbin"
 rm -f "$WORK/dirty.log"
-rm -rf "$WORK/many" "$WORK/home" "$WORK/deep" "$WORK/with space" "$WORK/clean"
+rm -rf "$WORK/many" "${WORK:?}/home" "$WORK/deep" "$WORK/with space" "$WORK/clean"
 
 # ============================================================================
 echo -e "\n${CYAN}=== Words are read the way the shell reads them ===${NC}\n"
@@ -513,10 +513,12 @@ for _c in 'a=dirty; cat $a.log' 'a=dirty; cat "${a}.log"' "S=$WORK; cat \$S/dirt
           'a=clean; a=dirty; cat $a.log' 'for f in dirty x; do cat $f.log; done' 'a=dir; a+=ty; cat $a.log' \
           'a=dirtyx; cat ${a%x}.log' "for f in $(seq -s ' ' 1 40) dirty; do cat \$f.log; done" \
           "for a in $(seq -s ' ' 1 30); do for b in $(seq -s ' ' 1 30); do for c in x y z; do cat \$a\$b\$c.log; done; done; done" \
-          'export a=dirty; cat ./$a.log' 'cat $PWD/dirty.log'; do
+          'export a=dirty; cat ./$a.log' 'cat $PWD/dirty.log' "cd /; cd $WORK; cat \$PWD/dirty.log" 'a="x dirty.log"; cat $a' \
+          'a=x; read a < notes.txt; cat ${a}ty.log' 'a=dirty; b=$a c=$b d=$c e=$d f=$e g=$f h=$g; cat $h.log' \
+          'a=$a/dirty; a=dirty; cat $a.log' "a=$(printf 'q%.0s' $(seq 1 1200)); a=dirty; cat \$a.log"; do
   assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
 done
-for _c in 'a=notes; cat $a.txt' "S=$WORK; cat \$S/notes.txt" 'for f in notes; do cat "$f"; done' 'x=1; echo $x$y' \
+for _c in 'a=notes; cat $a.txt' "S=$WORK; cat \$S/notes.txt" 'for f in notes; do cat "$f"; done' 'x=1; echo $x$y' 'export PATH="/x:$PATH"; cat notes.txt' 'while read -r l; do echo "$l"; done < notes.txt' \
           'a=dirty; ls $a.log'; do
   assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
 done
@@ -552,7 +554,7 @@ for _c in "perl -pi -e 's/a/**fixed** (\`x1\` on \`main\`)/' notes.txt" "$WORK/b
           "python3 -c 'import os; print(os.getcwd(), 3 * 4)'""awk '{print \$1 * 2}' notes.txt" "sed 's/.*log//' notes.txt"; do
   assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
 done
-rm -rf "$_ext" "$WORK/extlink" "$WORK/sub" "$WORK/bin" "$WORK/dirty.log" "$WORK/.env" "$WORK/notes.txt"
+rm -rf "$_ext" "$WORK/extlink" "$WORK/sub" "${WORK:?}/bin" "$WORK/dirty.log" "$WORK/.env" "$WORK/notes.txt"
 
 # ============================================================================
 echo -e "\n${CYAN}=== The reply is valid JSON whatever the file is called ===${NC}\n"

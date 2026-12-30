@@ -652,24 +652,38 @@ shell_words() {
 # "Umany" when there are too many combinations to list.
 fill_variables() {
   LC_ALL=C awk '
-    function fill(w, round, unsure,   ref, name, pre, post, n, i, v) {
-      if (made > 2000) { if (!many++) print "Umany"; return }
-      if (round > 6 || !match(w, /\$([A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})/)) {
+    function fill(w, round, unsure,   ref, name, pre, post, n, i, v, part, k) {
+      if (many) return
+      if (++steps > 2000 || round > 12) { many = 1; print "Umany"; return }
+      if ( !match(w, /\$([A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})/)) {
         v = w; gsub(/[^A-Za-z0-9]/, "", v)
-        if (w !~ /\$/ && length(v) >= 3 && !(unsure && w ~ /[ \t]/)) { made++; print "g" w }
+        if (w !~ /\$/ && (!unsure || (length(v) >= 3 && w !~ /[ \t]/))) print "g" w
         return
       }
       pre = substr(w, 1, RSTART - 1); ref = substr(w, RSTART + 1, RLENGTH - 1); post = substr(w, RSTART + RLENGTH)
       name = ref; gsub(/[{}]/, "", name)
-      if (name in count && !(name in partly)) {
-        n = count[name]
-        for (i = 1; i <= n; i++) fill(pre value[name, i] post, round + 1, unsure)
+      # The caller tries a relative path under every folder the command changes to.
+      if (name == "PWD") { fill(pre "." post, round + 1, unsure); return }
+      for (i = 1; i <= count[name]; i++) {
+        v = value[name, i]
+        fill(pre v post, round + 1, unsure)
+        if (v ~ /[ \t]/) {   # unquoted, it is split into words
+          n = split(v, part, /[ \t]+/)
+          for (k = 1; k <= n; k++) if (part[k] != "") fill(pre part[k] post, round + 1, unsure)
+        }
       }
-      else if (!(name in partly) && !(name in count) && name in ENVIRON) fill(pre ENVIRON[name] post, round + 1, unsure)
-      else fill(pre "*" post, round + 1, 1)
+      if (name in partly || !count[name]) {
+        if (!(name in partly) && name in ENVIRON) fill(pre ENVIRON[name] post, round + 1, unsure)
+        else fill(pre "*" post, round + 1, 1)
+      }
     }
     {
       w = substr($0, 2)
+      # read x, printf -v x … give a value that isn\047t in the command.
+      if (target && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) { partly[w] = 1; target-- }
+      else if (w !~ /^-/) target = 0
+      if (w ~ /^(read|mapfile|readarray|getopts)$/) target = 9
+      if (w == "-v") target = 1
       # for x in a b; do: a and b are its values.
       if (loop == 3) { if (w == "do") loop = 0; else if (count[var] < 32) value[var, ++count[var]] = w; else partly[var] = 1 }
       if (loop == 2) { if (w == "in") loop = 3; else { partly[var] = 1; loop = 0 } }
@@ -678,10 +692,18 @@ fill_variables() {
       if (match(w, /^[A-Za-z_][A-Za-z0-9_]*\+?=/)) {
         name = substr(w, 1, RLENGTH - 1)
         if (sub(/\+$/, "", name)) partly[name] = 1
-        else if (count[name] < 32) value[name, ++count[name]] = substr(w, RLENGTH + 1)
+        else if (count[name] < 32) {
+          v = substr(w, RLENGTH + 1)
+          # PATH=$PATH:x: its earlier value.
+          while (match(v, "[$]([{]" name "[}]|" name "([^A-Za-z0-9_]|$))")) {
+            tail = substr(v, RSTART + length(name) + (substr(v, RSTART + 1, 1) == "{" ? 3 : 1))
+            v = substr(v, 1, RSTART - 1) (name in ENVIRON ? ENVIRON[name] : "*") tail
+          }
+          value[name, ++count[name]] = v
+        }
         else partly[name] = 1
       }
-      else if (w ~ /\$[A-Za-z_{]/ && length(w) < 1000) word[++words] = w
+      else if (w ~ /\$[A-Za-z_{]/) word[++words] = w
     }
     END { for (j = 1; j <= words; j++) fill(word[j], 0, 0) }'
 }
@@ -3378,7 +3400,7 @@ ask_rules=(
 )
 
 # PRs and issues change GitHub but deploy nothing. They ask too, unless the session's
-# settings set AI_CONFIG_GH_LIGHT_WRITES=allow: the org dev containers do, in root-owned
+# settings set AI_CONFIG_GH_LIGHT_WRITES=allow: ai-config dev containers do, in root-owned
 # managed settings, so a command inside can't switch it on. Merges, releases and workflow
 # runs (the deploying writes) always ask.
 GH_LIGHT_RE="${S}gh[[:space:]]+(pr[[:space:]]+(create|close|reopen|edit|comment|review|ready)|issue[[:space:]]+(create|close|comment|edit))([[:space:]]|$)"
