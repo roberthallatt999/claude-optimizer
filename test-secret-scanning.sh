@@ -514,7 +514,9 @@ for _c in 'a=dirty; cat $a.log' 'a=dirty; cat "${a}.log"' "S=$WORK; cat \$S/dirt
           'a=dirtyx; cat ${a%x}.log' "for f in $(seq -s ' ' 1 40) dirty; do cat \$f.log; done" \
           "for a in $(seq -s ' ' 1 30); do for b in $(seq -s ' ' 1 30); do for c in x y z; do cat \$a\$b\$c.log; done; done; done" \
           'export a=dirty; cat ./$a.log' 'cat $PWD/dirty.log' "cd /; cd $WORK; cat \$PWD/dirty.log" 'a="x dirty.log"; cat $a' \
-          'a=x; read a < notes.txt; cat ${a}ty.log' 'a=dirty; b=$a c=$b d=$c e=$d f=$e g=$f h=$g; cat $h.log' \
+          'a=x; read a < notes.txt; cat ${a}ty.log' 'TMPDIR=dirty; TMPDIR=$TMPDIR.log; cat $TMPDIR' \
+          'PWD=dirty; cat $PWD.log' 'a=x; read -t 5 a < notes.txt; cat ${a}ty.log' 'a=x; read -u 3 a; cat ${a}ty.log' \
+          'a=x; read -p "x: " a; cat ${a}ty.log' 'a=dirty; b=$a c=$b d=$c e=$d f=$e g=$f h=$g; cat $h.log' \
           'a=$a/dirty; a=dirty; cat $a.log' "a=$(printf 'q%.0s' $(seq 1 1200)); a=dirty; cat \$a.log"; do
   assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
 done
@@ -522,6 +524,12 @@ for _c in 'a=notes; cat $a.txt' "S=$WORK; cat \$S/notes.txt" 'for f in notes; do
           'a=dirty; ls $a.log'; do
   assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
 done
+
+# A value that multiplies itself is refused while it is small, not when time or memory runs out.
+_c="a=$(printf '$a%.0s' $(seq 1 200)); "
+_t0=$SECONDS
+assert_eq "denied: a variable that multiplies itself" "deny" "$(decision Bash "$(bash_of "a=dirty; $_c$_c$_c$_c${_c}cat \$a.log")")"
+assert_true "and within a few seconds" test $((SECONDS - _t0)) -lt 6
 
 # Less common tools print a file just as well.
 for _c in fold rev pr column 'paste -s' expand fmt 'iconv -f utf8' 'join x' 'comm x' shuf 'mawk 1' split 'look t' 'dd if=x <' \

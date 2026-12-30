@@ -663,7 +663,10 @@ fill_variables() {
       pre = substr(w, 1, RSTART - 1); ref = substr(w, RSTART + 1, RLENGTH - 1); post = substr(w, RSTART + RLENGTH)
       name = ref; gsub(/[{}]/, "", name)
       # The caller tries a relative path under every folder the command changes to.
-      if (name == "PWD") { fill(pre "." post, round + 1, unsure); return }
+      if (name == "PWD") {
+        fill(pre "." post, round + 1, unsure)
+        if (!count[name] && !(name in partly)) return
+      }
       for (i = 1; i <= count[name]; i++) {
         v = value[name, i]
         fill(pre v post, round + 1, unsure)
@@ -677,11 +680,27 @@ fill_variables() {
         else fill(pre "*" post, round + 1, 1)
       }
     }
+    # own(v, name, base): v with $name, its own earlier value, replaced by base.
+    function own(v, name, base,   out, len) {
+      out = ""
+      while (match(v, "[$]([{]" name "[}]|" name "([^A-Za-z0-9_]|$))")) {
+        len = length(name) + (substr(v, RSTART + 1, 1) == "{" ? 3 : 1)
+        out = out substr(v, 1, RSTART - 1) base
+        v = substr(v, RSTART + len)
+        # a=$a$a, over and over, doubles each time: give up while it is still small.
+        if (length(out) > 8192) { huge = 1; return "" }
+      }
+      return out v
+    }
+    function add(name, v) { if (count[name] < 32) value[name, ++count[name]] = v; else partly[name] = 1 }
     {
       w = substr($0, 2)
       # read x, printf -v x … give a value that isn\047t in the command.
-      if (target && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) { partly[w] = 1; target-- }
-      else if (w !~ /^-/) target = 0
+      # An option (or a redirection) may be followed by its own argument: read -t 5 x.
+      if (target && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) { partly[w] = 1; target--; option = 0 }
+      else if (w ~ /^(-|[0-9]*[<>])/) option = 1
+      else if (option) option = 0
+      else target = 0
       if (w ~ /^(read|mapfile|readarray|getopts)$/) target = 9
       if (w == "-v") target = 1
       # for x in a b; do: a and b are its values.
@@ -692,20 +711,24 @@ fill_variables() {
       if (match(w, /^[A-Za-z_][A-Za-z0-9_]*\+?=/)) {
         name = substr(w, 1, RLENGTH - 1)
         if (sub(/\+$/, "", name)) partly[name] = 1
-        else if (count[name] < 32) {
+        else {
           v = substr(w, RLENGTH + 1)
-          # PATH=$PATH:x: its earlier value.
-          while (match(v, "[$]([{]" name "[}]|" name "([^A-Za-z0-9_]|$))")) {
-            tail = substr(v, RSTART + length(name) + (substr(v, RSTART + 1, 1) == "{" ? 3 : 1))
-            v = substr(v, 1, RSTART - 1) (name in ENVIRON ? ENVIRON[name] : "*") tail
+          # PATH=$PATH:x: its earlier values here, else the environment\047s.
+          if (own(v, name, "") == v) add(name, v)
+          else {
+            seen = count[name]
+            for (k = 1; k <= seen; k++) add(name, own(v, name, value[name, k]))
+            if (name in partly) add(name, own(v, name, "*"))
+            else if (!seen) add(name, own(v, name, name in ENVIRON ? ENVIRON[name] : "*"))
           }
-          value[name, ++count[name]] = v
         }
-        else partly[name] = 1
       }
       else if (w ~ /\$[A-Za-z_{]/) word[++words] = w
     }
-    END { for (j = 1; j <= words; j++) fill(word[j], 0, 0) }'
+    END {
+      if (huge) { print "Umany"; exit }
+      for (j = 1; j <= words; j++) fill(word[j], 0, 0)
+    }' || echo Umany   # awk failed: nothing it printed can be relied on
 }
 
 # drop_heredocs — the command on stdin without its heredoc bodies, whose wildcards the shell
