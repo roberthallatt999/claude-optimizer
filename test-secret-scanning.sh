@@ -416,6 +416,64 @@ rm -f "$WORK/dirty.log"
 rm -rf "$WORK/many" "$WORK/home" "$WORK/deep" "$WORK/with space" "$WORK/clean"
 
 # ============================================================================
+echo -e "\n${CYAN}=== Words are read the way the shell reads them ===${NC}\n"
+# ============================================================================
+
+mkdir -p "$WORK/sub/deep"
+_ext="$(mktemp -d)"; ln -s "$_ext" "$WORK/extlink"; ln -s "$_ext" "$WORK/sub/deep/extlink"
+cp "$WORK/storage/logs/laravel.log" "$WORK/dirty.log"
+cp "$WORK/storage/logs/laravel.log" "$_ext/ext.txt"
+echo "ACCOUNT=someone" > "$WORK/.env"; echo "hello" > "$WORK/notes.txt"
+
+# A # inside ${…} or $'…' isn't a comment, and $'…' has its own escapes.
+for _c in 'echo ${x:- # }; cat *.log' 'echo ${x# }; cat *.log' 'echo "${x:-"a # b"}"; cat *.log' \
+          'cat ${x:-*.log}' "echo \$'a\\' # b'; cat *.log" "echo \$'\\''; cat *.log #'" \
+          "cat \$'\\x64irty.log'" "cat \$'\\144irty.log'" 'cat $"dirty".log' \
+          "echo \$\$'\\'; cat *.log #'" 'echo $${x:-; cat *.log # }' \
+          $'echo $\'\\\'\' \' <<X\n\'; cat *.log\nX'; do
+  assert_eq "denied: ${_c//$'\n'/ / }" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+for _c in 'echo ${x} # read *.log' "cut -d \$'\\t' -f1 notes.txt" "cat notes.txt # don't cat *.log" \
+          "IFS=\$'\\n' read -r a < notes.txt" 'echo "${x:-*.log}"; cat notes.txt' 'cat "${HOME}x" notes.txt'; do
+  assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
+done
+
+# The search pattern is not a file, but the same name spelled another way later on is one.
+for _c in 'grep -v .env .e"n"v' 'grep -v .env .e\nv' 'grep -v .env .en*' 'grep -v .env .en{v,w}' \
+          "grep -v .env \$'.\\x65nv'" 'grep -v x --exclude=.env .e"n"v' "bash -c 'grep -v .env .e\"n\"v'"; do
+  assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+for _c in 'grep -v .env notes.txt' "grep -v '.env' notes.txt" 'grep -v ".env" note*.txt' \
+          'grep -rn --exclude=.env hello notes.txt'; do
+  assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
+done
+
+# Commands that run a string expand the wildcards inside it.
+for _c in "trap 'cat *.log' EXIT" "watch 'cat *.log'" "watch -n 5 'cat *.log'" "su me -c 'cat *.log'" \
+          "sudo -u me watch 'cat *.log'" "b\"as\"h -c 'cat *.log'" "b\\ash -c 'cat *.log'" \
+          "script -c 'cat *.log' /dev/null" "parallel 'cat *.log' ::: a" "flock x -c 'cat *.log'" \
+          "/usr/bin/watch 'cat *.log'" "ddev exec 'cat *.log'" "true; trap 'cat *.log' EXIT" 'c"a"t *.log'; do
+  assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+for _c in 'git commit -m "watch cat *.log and trap it"' "git commit -m 'script to cat *.log'" \
+          "watch 'cat notes.txt'"; do
+  assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
+done
+
+# ** reaches files in a linked folder: bash reads it as one *, and a link can be named after it.
+for _c in 'cat **/ext.txt' 'cat **/extlink/*.txt' 'cat sub/**/extlink/ext.txt' 'cat ***/ext.txt'; do
+  assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+assert_eq "allowed: ** over clean files" "allow" "$(decision Bash "$(bash_of 'cat **/note*.txt')")"
+
+# A long command has to be checked inside the hook's 10-second timeout, or it runs unchecked.
+_t0=$SECONDS
+assert_eq "a file named after 2,500 other words is denied" "deny" \
+  "$(decision Bash "$(bash_of "echo $(printf 'word%s ' $(seq 1 2500)); cat dirty.log")")"
+assert_true "and within a few seconds" test $((SECONDS - _t0)) -lt 6
+rm -rf "$_ext" "$WORK/extlink" "$WORK/sub" "$WORK/dirty.log" "$WORK/.env" "$WORK/notes.txt"
+
+# ============================================================================
 echo -e "\n${CYAN}=== The reply is valid JSON whatever the file is called ===${NC}\n"
 # ============================================================================
 

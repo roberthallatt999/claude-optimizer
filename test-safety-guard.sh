@@ -655,6 +655,51 @@ bash_expect none 'git add ai-config.conf && git commit -m "Update ai-config.conf
 bash_expect none 'cd .claude/skills/noslop && npm test'
 
 echo ""
+echo -e "${CYAN}--- Overall time limit ---${NC}"
+# Claude Code runs the call when a hook passes its 10-second timeout, so whichever check is
+# slow, the guard has to answer first. A stand-in tool that never finishes makes one slow.
+SLOW="$(mktemp -d)"
+mkdir "$SLOW/xargs" "$SLOW/awk" "$SLOW/tmp"
+for _t in xargs awk; do
+  printf '#!/bin/sh\nexec sleep 47.%s\n' "$$" > "$SLOW/$_t/$_t"
+  chmod +x "$SLOW/$_t/$_t"
+done
+printf 'nothing secret here\n' > "$SLOW/notes.txt"
+# timed_guard <slow tool> <payload> — sets T_OUT, T_STATUS and T_SECS
+timed_guard() {
+  local t0=$SECONDS
+  T_OUT="$(printf '%s' "$2" | PATH="$SLOW/$1:$PATH" TMPDIR="$SLOW/tmp" bash "$GUARD" 2>&1)"
+  T_STATUS=$?
+  T_SECS=$((SECONDS - t0))
+}
+in_time() { if [[ $T_SECS -lt 10 ]]; then echo yes; else echo "${T_SECS}s"; fi; }
+timed_guard xargs "$(jq -n '{tool_name:"Bash", tool_input:{command:"pkill -f my-dev-server"}}')"
+record deny "$(decision_of "$T_OUT")" "a Bash check that never finishes is denied"
+record yes "$(in_time)" "and before the hook's own timeout"
+record 0 "$T_STATUS" "and exits 0, or Claude Code ignores the reply"
+record 1 "$(printf '%s\n' "$T_OUT" | jq -s length 2>/dev/null)" "and replies once"
+record yes "$([[ "$T_OUT" == *"in time"* ]] && echo yes || echo no)" "and says why"
+if command -v ps >/dev/null 2>&1; then
+  record 0 "$(ps -A -o args= | grep -v grep | grep -cF "sleep 47.$$")" "and leaves nothing running"
+fi
+record 0 "$(find "$SLOW/tmp" -mindepth 1 | wc -l | tr -d ' ')" "and leaves no temporary files"
+# Without ps (slim Linux images) the leftovers can't be found; they must not hold the reply up.
+printf '#!/bin/sh\nexit 1\n' > "$SLOW/awk/ps"; chmod +x "$SLOW/awk/ps"
+timed_guard awk "$(jq -n --arg p "$SLOW/notes.txt" '{tool_name:"Read", tool_input:{file_path:$p}}')"
+record deny "$(decision_of "$T_OUT")" "a Read check that never finishes is denied"
+record yes "$(in_time)" "and before the hook's own timeout"
+# Staging and committing at once checks a temporary copy of the files: it goes too.
+mkdir "$SLOW/gitleaks"
+printf '#!/bin/sh\nexec sleep 47.%s\n' "$$" > "$SLOW/gitleaks/gitleaks"; chmod +x "$SLOW/gitleaks/gitleaks"
+git init -q "$SLOW/repo" && printf 'hello\n' > "$SLOW/repo/a.txt"
+timed_guard gitleaks "$(jq -n --arg d "$SLOW/repo" '{tool_name:"Bash", cwd:$d, tool_input:{command:"git add a.txt && git commit -m x"}}')"
+record deny "$(decision_of "$T_OUT")" "a commit check that never finishes is denied"
+record 0 "$(find "$SLOW/tmp" -mindepth 1 | wc -l | tr -d ' ')" "and its copy of the files is removed"
+timed_guard none "$(jq -n '{tool_name:"Bash", tool_input:{command:"pkill -f my-dev-server"}}')"
+record none "$(decision_of "$T_OUT")" "the same command passes when the check is quick"
+rm -rf "$SLOW"
+
+echo ""
 echo -e "${CYAN}================================${NC}"
 echo -e "  ${GREEN}PASS${NC}: $PASS"
 echo -e "  FAIL: $FAIL"

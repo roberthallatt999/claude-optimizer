@@ -100,6 +100,16 @@ printf 'x\n' > "$P/other.sql"
 check "'*' / '**' / '*.php' don't lift other.sql"       deny  "$(read_d other.sql)"
 check "'..' entries are ignored"                        deny  "$(printf '../x\n' >> "$P/$AF"; read_d other.sql)"
 
+# --- A long list stays quick ------------------------------------------------------
+# Past the hook's 10-second timeout the command would run unchecked.
+cp "$P/$AF" "$P/list.bak"; mkdir "$P/lots"
+for _i in $(seq 1 400); do echo plain > "$P/lots/f$_i.txt"; done
+for _i in $(seq 1 60); do echo "conf/some/folder/a$_i.php"; done >> "$P/$AF"
+_t0=$SECONDS
+check "400 files with a 60-line list are readable"      allow "$(bash_d 'cat lots/*.txt')"
+check "and are checked in under 5 seconds"              yes   "$([[ $((SECONDS - _t0)) -lt 5 ]] && echo yes || echo no)"
+mv "$P/list.bak" "$P/$AF"; rm -rf "$P/lots"
+
 # --- A symlinked list is ignored --------------------------------------------------
 Q=$(tmp_dir)
 cp -R "$P/." "$Q/"

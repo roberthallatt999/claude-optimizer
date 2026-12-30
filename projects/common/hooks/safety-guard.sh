@@ -28,7 +28,10 @@ set -uo pipefail
 # --pre-commit: run as a git pre-commit hook (no JSON on stdin); see staged_leaks below.
 # --allowed-paths: print how ai-config.allow in $CLAUDE_PROJECT_DIR is read, one line per entry:
 #   ok<TAB>entry  |  ignored<TAB>entry<TAB>reason   (used by setup-project.sh on every run)
+# --checks <pid>: the checks themselves, started by the hook run with that pid; see "Overall
+#   time limit" below.
 GUARD_MODE=hook
+GUARD_PARENT=""
 if [[ "${1:-}" == --pre-commit ]]; then
   GUARD_MODE="pre-commit"
   input=""
@@ -36,6 +39,7 @@ elif [[ "${1:-}" == --allowed-paths ]]; then
   GUARD_MODE="allowed-paths"
   input=""
 else
+  [[ "${1:-}" == --checks ]] && GUARD_PARENT="${2:-0}"
   input="$(cat)"
 fi
 
@@ -47,7 +51,7 @@ fi
 # one, so the same checks run anyway. Otherwise both run.
 # Only for a real Claude Code call (it always sends session_id): --doctor's live test and the
 # test suites run a project copy directly, and must see it decide.
-if [[ "${AI_CONFIG_GUARD_SCOPE:-}" != global && "$GUARD_MODE" == hook && "$input" == *'"session_id"'* ]] \
+if [[ "${AI_CONFIG_GUARD_SCOPE:-}" != global && "$GUARD_MODE" == hook && -z "$GUARD_PARENT" && "$input" == *'"session_id"'* ]] \
    && cmp -s "$HOME/.claude/hooks/safety-guard.sh" "${BASH_SOURCE[0]}" \
    && command -v jq >/dev/null 2>&1 \
    && jq -e '[.hooks.PreToolUse[]? | select((.matcher // "") as $m | $m == "" or $m == "*" or ($m | test("Bash") and test("Read") and test("mcp")))
@@ -145,6 +149,46 @@ decide() {
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
+# --- Overall time limit -------------------------------------------------------
+# Claude Code lets the call run when a hook passes its timeout (10 seconds, see
+# security.settings.local.json). So the checks run in a second copy of this script, and this
+# one denies if they haven't finished in 8, whichever of them is slow. A fixed limit on
+# purpose: a project's settings can set environment variables.
+GUARD_TIME_LIMIT=8
+
+# stop_checks — kill everything this process started, all at once: bash holds a TERM back until
+# its current command ends. Bash and ps only, since the tool that hangs may be any other.
+stop_checks() {
+  local list pid parent found=" $$ " before="" kids=()
+  list="$(ps -A -o pid=,ppid= 2>/dev/null)"
+  while [[ "$found" != "$before" ]]; do
+    before="$found"
+    while read -r pid parent; do
+      [[ "$found" == *" $parent "* && "$found" != *" $pid "* ]] || continue
+      found+="$pid "; kids+=("$pid")
+    done <<< "$list"
+  done
+  [[ ${#kids[@]} -eq 0 ]] || kill -9 "${kids[@]}" 2>/dev/null
+  # The commit check's copy of what would be staged (stage_preview).
+  rm -rf "${TMPDIR:-/tmp}/ai-config-guard.$$".*
+}
+
+if [[ "$GUARD_MODE" == hook && -z "$GUARD_PARENT" ]]; then
+  # The end mark is a character decide never prints. Without it, time ran out. stderr is
+  # dropped because a leftover process holding it open would keep Claude Code waiting.
+  if IFS= read -r -t "$GUARD_TIME_LIMIT" -d $'\001' _reply \
+       < <(exec 2>/dev/null; printf '%s' "$input" | "$BASH" "${BASH_SOURCE[0]}" --checks "$$"; printf '\001'); then
+    printf '%s' "$_reply"
+    exit 0
+  fi
+  exec 2>/dev/null   # bash reports the processes it kills
+  # Not decide: it runs tr, which could be what hangs.
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' \
+    "Blocked by ai-config safety guard: this call could not be checked in time (${GUARD_TIME_LIMIT} seconds), so it was not allowed. If it is long, split it into smaller calls, or write long text with the Write tool: each is then checked. If it is short, the computer may be busy: try once more.$HANDOFF"
+  stop_checks
+  exit 0
+fi
+
 # --- Deployed protected paths -----------------------------------------------
 # ai-config writes the [deny] tier of projects/common/protected-paths.conf plus the
 # detected stack's own file to .claude/hooks/protected-paths.conf. Absent (a legacy
@@ -223,7 +267,8 @@ if [[ -n "${CLAUDE_PROJECT_DIR:-}" && -f "$CLAUDE_PROJECT_DIR/$ALLOW_FILE" && ! 
   done < "$CLAUDE_PROJECT_DIR/$ALLOW_FILE"
 fi
 
-# glob_to_re <glob> — a path-aware regex: "**" crosses "/", "*" and "?" don't.
+# glob_to_re <glob> — sets GLOB_RE to a path-aware regex: "**" crosses "/", "*" and "?" don't.
+# A variable, not output: a subshell per list entry and file ran past the hook's timeout.
 glob_to_re() {
   local g="$1" out="" c i=0
   while [[ $i -lt ${#g} ]]; do
@@ -241,12 +286,12 @@ glob_to_re() {
     esac
     i=$((i + 1))
   done
-  printf '^%s$' "$out"
+  GLOB_RE="^$out\$"
 }
 
 # scan_allowed <path> — true when [scan] allow covers it (path relative to the project).
 scan_allowed() {
-  local rel="$1" g re
+  local rel="$1" g
   [[ ${#SCAN_ALLOW[@]} -gt 0 ]] || return 1
   rel="${rel#"${CLAUDE_PROJECT_DIR:-}"/}"
   # Normalise before matching: no "./" or "//" segments, and a ".." anywhere is refused.
@@ -255,25 +300,28 @@ scan_allowed() {
   while [[ "$rel" == */./* ]]; do rel="${rel//\/.\//\/}"; done
   [[ "$rel" == /* || "/$rel/" == */../* ]] && return 1
   for g in "${SCAN_ALLOW[@]}"; do
-    re="$(glob_to_re "$g")"
-    [[ "$rel" =~ $re ]] && return 0
+    glob_to_re "$g"
+    [[ "$rel" =~ $GLOB_RE ]] && return 0
   done
   return 1
 }
 
 # path_allowed <lowercased path> — true when ai-config.allow lists it (relative to the project).
+PATH_ALLOW_RE=() ALLOW_ROOT=""   # worked out on first use, then kept
 path_allowed() {
-  local rel="$1" g re root
+  local rel="$1" g
   [[ ${#PATH_ALLOW[@]} -gt 0 ]] || return 1
-  root="$(lower "${CLAUDE_PROJECT_DIR:-}")"
-  [[ -n "$root" ]] && rel="${rel#"$root"/}"
+  if [[ ${#PATH_ALLOW_RE[@]} -eq 0 ]]; then
+    ALLOW_ROOT="$(lower "${CLAUDE_PROJECT_DIR:-}")"
+    for g in "${PATH_ALLOW[@]}"; do glob_to_re "$g"; PATH_ALLOW_RE+=("$GLOB_RE"); done
+  fi
+  [[ -n "$ALLOW_ROOT" ]] && rel="${rel#"$ALLOW_ROOT"/}"
   while [[ "$rel" == ./* ]]; do rel="${rel#./}"; done
   while [[ "$rel" == *//* ]]; do rel="${rel//\/\//\/}"; done
   while [[ "$rel" == */./* ]]; do rel="${rel//\/.\//\/}"; done
   [[ "$rel" == /* || "/$rel/" == */../* ]] && return 1
-  for g in "${PATH_ALLOW[@]}"; do
-    re="$(glob_to_re "$g")"
-    [[ "$rel" =~ $re ]] && return 0
+  for g in "${PATH_ALLOW_RE[@]}"; do
+    [[ "$rel" =~ $g ]] && return 0
   done
   return 1
 }
@@ -507,28 +555,74 @@ secret_scan() {
 
 # shell_words — the words of the command on stdin, one per line, quotes and backslashes removed
 # the way the shell does, so "my dir/app.log" stays one word. Each is prefixed with G when it
-# holds an unquoted wildcard or brace, which the shell expands, else with L. Comments are
-# skipped. A last line "Uopen" means a quote never closed, so the words can't be trusted.
+# holds an unquoted wildcard or brace, which the shell expands, else with L; in lowercase (g, l)
+# when the command spells it differently (.e"n"v), so checks on the raw text can't have seen it.
+# The default in ${x:-word} is given as words of its own. Comments are skipped. A last line
+# "Uopen" means the quoting couldn't be followed to the end, so the words can't be trusted.
 shell_words() {
   LC_ALL=C awk '
-    function flush() { if (w != "") print (g ? "G" : "L") w; w = ""; g = 0 }
+    function flush(   k) {
+      if (w != "") { k = g ? "G" : "L"; if (index(r, w) == 0) k = tolower(k); print k w }
+      w = ""; r = ""; g = 0
+    }
+    # One escape inside $\047…\047, starting at the backslash at i; returns its last position. What
+    # it stands for is added as is when printable, else as a wildcard, which matches at least it.
+    function escape(i,   e, base, max, v, d, k) {
+      e = substr($0, i + 1, 1); base = 0
+      if (e ~ /[0-7]/) { base = 8; max = 3; k = i + 1 }
+      else if (e == "x") { base = 16; max = 2; k = i + 2 }
+      else if (e == "u") { base = 16; max = 4; k = i + 2 }
+      else if (e == "U") { base = 16; max = 8; k = i + 2 }
+      if (!base) {
+        if (e ~ /[abeEfnrtv]/) { w = w "?"; g = 1; return i + 1 }
+        if (e == "c") { w = w "?"; g = 1; return i + 2 }
+        w = w e
+        return i + 1
+      }
+      for (v = 0; max > 0; max--) {
+        d = index("0123456789abcdef", tolower(substr($0, k, 1))) - 1
+        if (substr($0, k, 1) == "" || d < 0 || d >= base) break
+        v = v * base + d; k++
+      }
+      if (v >= 32 && v < 127) w = w sprintf("%c", v)
+      else { w = w (v < 32 ? "?" : "*"); g = 1 }
+      return k - 1
+    }
     {
       n = length($0)
       for (i = 1; i <= n; i++) {
-        c = substr($0, i, 1)
-        if (q == "\047") { if (c == q) q = ""; else w = w c }
-        else if (c == "\\") { if (i == n) joined = 1; i++; w = w substr($0, i, 1) }
+        c = substr($0, i, 1); was = i
+        if (q == "$") { if (c == "\\") i = escape(i); else if (c == "\047") q = ""; else w = w c }
+        else if (q == "\047") { if (c == q) q = ""; else w = w c }
+        else if (c == "\\") {
+          if (i == n) joined = 1
+          else { i++; w = w (q == "\"" && substr($0, i, 1) !~ /["\\$`]/ ? "\\" : "") substr($0, i, 1) }
+        }
+        else if (c == "$" && substr($0, i + 1, 1) == "$") { w = w "$$"; i++ }   # the process id
+        else if (c == "$" && substr($0, i + 1, 1) == "{") {
+          open++; ends[open] = 0; i++
+          if (match(substr($0, i + 1), /^[A-Za-z0-9_@*#!]+(\[[^]]*\])?:?[-+=]/)) {
+            flush(); ends[open] = 1; i += RLENGTH; was = i + 1
+          } else w = w "${"
+        }
+        else if (c == "}" && open) { if (ends[open--]) { flush(); was = i + 1 } else w = w c }
         else if (q == "\"") { if (c == q) q = ""; else w = w c }
-        else if (c == "\047" || c == "\"") q = c
-        # A comment starts only where a word would: not after "\ " or a joined line.
-        else if (c == "#" && w == "" && !(i == 1 && cont) && (i == 1 || substr($0, i - 1, 1) ~ /[ \t;&|()]/)) break
-        else if (c ~ /[ \t;&|()<>`]/) flush()
+        else if (c == "$" && substr($0, i + 1, 1) == "\047") { q = "$"; i++ }
+        else if (c == "$" && substr($0, i + 1, 1) == "\"") { q = "\""; i++ }
+        else if (c == "\047" || c == "\"") { q = c; if (open) nested = 1 }
+        # A comment starts only where a word would: not after "\ " or a joined line, or in ${…}.
+        else if (c == "#" && !open && w == "" && !(i == 1 && cont) && (i == 1 || substr($0, i - 1, 1) ~ /[ \t;&|()]/)) {
+          if (nested) lost = 1   # quotes inside ${…} are followed only roughly
+          break
+        }
+        else if (c ~ /[ \t;&|()<>`]/) { flush(); was = i + 1 }
         else { if (c ~ /[*?{[]/) g = 1; w = w c }
+        r = r substr($0, was, i - was + 1)
       }
       cont = joined; joined = 0
       if (!cont) flush()   # a line ending in a backslash carries on in the next
     }
-    END { flush(); if (q != "") print "Uopen" }'
+    END { flush(); if (q != "" || open || lost) print "Uopen" }'
 }
 
 # drop_heredocs — the command on stdin without its heredoc bodies, whose wildcards the shell
@@ -541,6 +635,7 @@ drop_heredocs() {
         print line[i]
         if (!match(line[i], /<<-?[ \t]*["\047]?[A-Za-z_][A-Za-z0-9_]*/)) continue
         pre = substr(line[i], 1, RSTART - 1); tag = substr(line[i], RSTART, RLENGTH)
+        if (pre ~ /\$\047/) continue   # $\047…\047 has its own escapes, so quotes can\047t be counted
         sub(/"\$\(/, "", pre)   # -m "$(cat <<EOF: the << is inside the substitution, not quoted
         if (gsub(/"/, "", pre) % 2 || gsub(/\047/, "", pre) % 2) continue
         if (pre ~ /<$/ || pre ~ /(^|[ \t;&|()])#/) continue   # a <<< string, or a comment
@@ -591,21 +686,35 @@ expand_braces() {
 }
 
 # expand_glob <word> — the paths a wildcard reaches. zsh follows ** into subfolders and bash
-# doesn't by default, so ** is always followed. Prints "//pid N" for the search it runs, so the
-# caller can stop it, and "//end" once every path is out.
+# reads it as one *, which also goes through a linked folder, so both readings are listed.
+# Prints "//pid N" for each search it runs, so the caller can stop it, and "//end" once every
+# path is out.
 expand_glob() {
-  local w="$1" base pat
+  local w="$1" base pat rest follow=-P
+  _glob_step compgen -G "$w"
   if [[ "$w" == *'**'* ]]; then
     base="${w%%[*?[]*}"
     case "$base" in */*) base="${base%/*}/" ;; *) base="./"; w="./$w" ;; esac
     pat="${w//\*\*\//*}"
-    find "$base" \( -type f -o -type l \) -path "$pat" 2>/dev/null &
-  else
-    compgen -G "$w" 2>/dev/null &
+    [[ "$w" != *'***'* ]] || follow=-L   # zsh: *** also follows links
+    _glob_step find "$follow" "$base" \( -type f -o -type l \) -path "$pat"
+    # A link named after the ** (**/link/*.txt) is followed only as deep as the pattern goes:
+    # following every link takes too long in a node_modules full of them.
+    rest="${w##*\*\*/}"; rest="${rest//[^\/]/}"
+    [[ -z "$rest" || "$follow" == -L ]] || _glob_step _glob_links "$base" "$pat" "${#rest}"
   fi
+  printf '//end\n'
+}
+_glob_step() {
+  "$@" 2>/dev/null &
   printf '//pid %s\n' "$!"
   wait "$!"
-  printf '//end\n'
+}
+_glob_links() {
+  local d
+  find "$1" -type l 2>/dev/null | while IFS= read -r d; do
+    [[ -d "$d" ]] && find -H "$d" -maxdepth "$3" \( -type f -o -type l \) -path "$2" 2>/dev/null
+  done
 }
 
 # content_secret_hits — count credential-shaped lines in text on stdin.
@@ -834,7 +943,8 @@ stage_preview() {
   idx="$(git -C "$dir" rev-parse --git-path index)"; [[ "$idx" == /* ]] || idx="$dir/$idx"
   PREVIEW_OBJS="$(git -C "$dir" rev-parse --git-path objects)"; [[ "$PREVIEW_OBJS" == /* ]] || PREVIEW_OBJS="$dir/$PREVIEW_OBJS"
   PREVIEW_OBJS="$(cd "$PREVIEW_OBJS" 2>/dev/null && pwd)" || return 1
-  PREVIEW="$(mktemp -d)" || return 1
+  # Named after the hook run, which removes it if time runs out (stop_checks).
+  PREVIEW="$(mktemp -d "${TMPDIR:-/tmp}/ai-config-guard.${GUARD_PARENT:-$$}.XXXXXX")" || return 1
   mkdir "$PREVIEW/objects" || return 1
   if [[ -f "$idx" ]]; then cp "$idx" "$PREVIEW/index" || return 1; fi
   (
@@ -2557,7 +2667,8 @@ fi
 # The checks above match on the path. This one opens the file. Tokens come from the
 # original command, not the lowercased copy, so paths survive on a case-sensitive
 # filesystem. Every file is scanned; a command naming too many to check is denied.
-if m "$READ_VERBS"; then
+_unquoted="$(printf '%s' "$lc" | tr -d "\"'\\\\")"   # tr: bash 3.2 is slow at this on long text
+if m "$READ_VERBS" || [[ "$_unquoted" =~ $READ_VERBS ]]; then
   # `cd dir; cat x` reads dir/x. A relative name is scanned as written and under every
   # directory the command cds into (fail closed: which one applies depends on order).
   CD_DIRS=()
@@ -2573,14 +2684,16 @@ if m "$READ_VERBS"; then
   too_many() {
     decide deny "Blocked by ai-config safety guard: this command names more files than can be checked for credentials at once. Splitting it into smaller commands, or a narrower wildcard, is fine: each file is then checked."
   }
-  SCAN_LIST=() seen_files=$'\n' reached=""
+  SCAN_LIST=() seen_files=$'\n' reached=$'\n'
   # add_scan_file <path> [reached] — "reached" marks a file the command doesn't name as
   # written (a wildcard, a quoted name), which the path check above can't have seen.
   add_scan_file() {
-    [[ -f "$1" && "$seen_files" != *$'\n'"$1"$'\n'* ]] || return 0
+    [[ -f "$1" ]] || return 0
+    # Marked even when already listed: grep -v .env .en* names it first as the pattern.
+    [[ -z "${2:-}" || "$reached" == *$'\n'"$1"$'\n'* ]] || reached+="$1"$'\n'
+    [[ "$seen_files" != *$'\n'"$1"$'\n'* ]] || return 0
     seen_files+="$1"$'\n'
     SCAN_LIST+=("$1")
-    [[ -z "${2:-}" ]] || reached+="$1"$'\n'
     [[ ${#SCAN_LIST[@]} -le $SCAN_MAX_NAMED ]] || too_many
   }
   # add_glob_files <word> — every file the wildcard reaches. Denied when that takes more than
@@ -2605,24 +2718,46 @@ if m "$READ_VERBS"; then
   # A shell given a string or a heredoc (bash -c "cat *.log") expands what is inside it too.
   _glob_src="$(printf '%s\n' "$cmd" | drop_heredocs)"
   _shell_words="$(printf '%s\n' "$_glob_src" | shell_words)"
-  _inner="" _inner_re='(^|[^a-z0-9_.-])(bash|sh|zsh|dash|ksh|ash|fish|busybox|eval|source)([^a-z0-9_.-]|$)|(^|[;&|({`])[[:space:]]*\.[[:space:]]'
-  _flat="$(lower "$_glob_src")"
-  if [[ "${_flat//$'\n'/;}" =~ $_inner_re ]]; then
+  _inner="" _strings="" _inner_re='(^|[^a-z0-9_.-])(bash|sh|zsh|dash|ksh|ash|fish|busybox|eval|source)([^a-z0-9_.-]|$)|(^|[;&|({`])[[:space:]]*\.[[:space:]]'
+  # These are ordinary words too, so they count only where a command name goes.
+  _runs_re='(^|[;&|({`!]|[[:space:]](then|do|else)[[:space:]])[[:space:]]*(([a-z0-9_./-]*/)?(sudo|doas|env|nohup|time|nice|exec|command|builtin|timeout|caffeinate)[[:space:]]([^;&|]*[[:space:]])?|[a-z_][a-z0-9_]*=[^[:space:]]*[[:space:]]+)*([a-z0-9_./-]*/)?(trap|su|runuser|watch|script|parallel|flock|at|batch|screen|tmux|entr|expect|hyperfine|ddev[[:space:]]+exec|(npx|npm|pnpm|yarn)[[:space:]]([^;&|]*[[:space:]])?(-c|--call))([[:space:]=]|$)'
+  # Names are compared without their quotes, and also as the shell decodes them.
+  _flat="$(lower "$_glob_src" | tr '\n' ';' | tr -d "\"'\\\\")"
+  _cooked="$(lower "$_shell_words" | sed 's/^.//' | tr '\n' ' ')"
+  if [[ "$_flat" =~ $_inner_re || "$_cooked" =~ $_inner_re || "$_flat" =~ $_runs_re ]]; then
     _inner="$cmd"
+    # The string's own words, with the quotes inside it resolved: bash -c 'cat .e"n"v'.
+    _strings="$(printf '%s\n' "$_shell_words" | sed 's/^.//' | grep '[[:space:]]' | shell_words)"
   elif [[ "$_glob_src" == *'$('* || "$_glob_src" == *'`'* || "$_shell_words" == *Uopen ]]; then
     _inner="$_glob_src"   # "$(cat *.log)" expands inside its double quotes
   fi
   while IFS= read -r tok; do
     _kind="${tok:0:1}" tok="${tok:1}"
     [[ -n "$tok" ]] || continue
-    [[ "$STAGE_ONLY_TOKS" == *" $(lower "$tok") "* ]] && continue
-    excluded_only "$tok" "$cmd" && continue
     _as=""
-    [[ "$cmd" == *"$tok"* ]] || _as=reached
-    tok="${tok//\$\{HOME\}/$HOME}"
-    tok="${tok//\$HOME/$HOME}"
+    case "$_kind" in g) _kind=G _as=reached ;; l) _kind=L _as=reached ;; esac
+    [[ $((SECONDS - _glob_start)) -lt 6 ]] || too_many
+    _path="${tok//\$\{HOME\}/$HOME}"
+    _path="${_path//\$HOME/$HOME}"
     # shellcheck disable=SC2088  # a literal ~ from the command text, expanded here
-    case "$tok" in "~"|"~/"*) tok="$HOME${tok#\~}" ;; esac
+    case "$_path" in "~"|"~/"*) _path="$HOME${_path#\~}" ;; esac
+    # Most words of a long command name no file. Pass over them before the slower checks.
+    if [[ "$_kind" != G || "$_path" != *[*?[\{]* ]]; then
+      _hit=""
+      [[ -f "$_path" ]] && _hit=1
+      if [[ -z "$_hit" && "$_path" != /* ]]; then
+        for _d in ${CD_DIRS[@]+"${CD_DIRS[@]}"}; do [[ -f "$_d/$_path" ]] && { _hit=1; break; }; done
+      fi
+      [[ -n "$_hit" ]] || continue
+    fi
+    [[ "$cmd" == *"$tok"* ]] || _as=reached
+    # Both of these look for the name in the raw text, so they can't speak for one spelled
+    # another way there.
+    if [[ -z "$_as" ]]; then
+      [[ "$STAGE_ONLY_TOKS" == *" $(lower "$tok") "* ]] && continue
+      excluded_only "$tok" "$cmd" && continue
+    fi
+    tok="$_path"
     _words="$tok"
     if [[ "$_kind" == G && "$tok" == *"{"*"}"* ]]; then _words="$tok"$'\n'"$(expand_braces "$tok")" || too_many; fi
     while IFS= read -r _w; do
@@ -2638,13 +2773,14 @@ if m "$READ_VERBS"; then
     done <<< "$_words"
   done <<EOF
 $({ printf '%s\n' "$cmd" | tr -c 'A-Za-z0-9._/~*@+:%-' '\n' | sed 's/^/L/'
-    printf '%s\n' "$_shell_words"
+    printf '%s\n' "$_shell_words" "$_strings"
     [[ -z "$_inner" ]] || printf '%s\n' "$_inner" | tr ' \t;&|()<>`="'"'" '\n' | sed 's/^/G/'
   } | LC_ALL=C awk 'length($0) > 1 && !seen[$0]++')
 EOF
 
-  if [[ -n "$reached" ]]; then
+  if [[ "$reached" != $'\n' ]]; then
     while IFS= read -r _f; do
+      [[ $((SECONDS - _glob_start)) -lt 6 ]] || too_many
       [[ -n "$_f" ]] && is_secret_path "$_f" \
         && decide deny "Blocked by ai-config safety guard: this command would read '${_f##*/}', which $SECRET_REASON"
     done <<< "$(lower "$reached")"
