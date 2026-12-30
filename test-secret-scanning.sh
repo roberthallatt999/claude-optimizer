@@ -471,7 +471,73 @@ _t0=$SECONDS
 assert_eq "a file named after 2,500 other words is denied" "deny" \
   "$(decision Bash "$(bash_of "echo $(printf 'word%s ' $(seq 1 2500)); cat dirty.log")")"
 assert_true "and within a few seconds" test $((SECONDS - _t0)) -lt 6
-rm -rf "$_ext" "$WORK/extlink" "$WORK/sub" "$WORK/dirty.log" "$WORK/.env" "$WORK/notes.txt"
+_t0=$SECONDS
+assert_eq "a 10 KB script full of quotes is allowed" "allow" \
+  "$(decision Bash "$(bash_of "python3 - <<'X'"$'\n'"$(for _i in $(seq 1 300); do echo "d[\"k$_i\"] = 'v' + \"it\\'s\" + ''"; done)"$'\nX')")"
+assert_true "and within a few seconds" test $((SECONDS - _t0)) -lt 6
+
+# Spellings the word splitter used to misread.
+mkdir -p "$_ext/a/b"; cp "$WORK/dirty.log" "$_ext/a/b/far.txt"
+for _c in "echo \$'\\c\\''; cat *.log #'" "cat \$'.\\x{65}nv'" 'cat ${?:+*.log}' 'cat ${$:+*.log}' 'cat ${-:+*.log}' \
+          'x=a; cat ${x/a/*.log}' 'x=a; cat ${x//a/*.log}' 'x=; cat ${x/#/*.log}' \
+          "echo x( # it's ;cat *.log"$'\n)' 'cat **/extlink/**/far.txt' 'cat sub/**/extlink/**/b/*.txt'; do
+  assert_eq "denied: ${_c//$'\n'/ / }" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+for _c in 'x=notes.txt; cat ${x%.txt}.txt' 'cat ${x/a/b} notes.txt'; do
+  assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
+done
+
+# A heredoc body is data, but only when the << really starts one.
+for _c in $'echo $\'a\'; cat <<X\n"\nX\ncat *.log #"' $'echo "\n <<X "\ncat *.log\nX' $'echo $((1<<X))\ncat *.log\nX' \
+          $'echo "\'" \'\n<<X \'\ncat *.log\nX' $'echo # <<X\ncat *.log\nX' $'echo <<X `echo \ncat *.log\nX\n`' \
+          $'cat <<X\n$(cat *.log)\nX' $'((echo a) | (cat <<X))\n"\nX\ncat *.log #"' $'((echo a) ; cat <<X\n"\nX\n)\ncat *.log #"'; do
+  assert_eq "denied: ${_c//$'\n'/ / }" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+for _c in $'cat > out.txt <<\'X\'\ndon\'t read *.log\nX' $'echo "don\'t" && cat <<X\nhi *.log\nX' \
+          $'git commit -m "$(cat <<\'X\'\nit\'s a *.log "fix\nX\n)"' $'cat <<-\'X\' | wc -l\n\t*.log\n\tX' \
+          $'echo $\'ok\\n\'; cat > out.txt <<\'X\'\nread *.log\nX'; do
+  assert_eq "allowed: ${_c//$'\n'/ / }" "allow" "$(decision Bash "$(bash_of "$_c")")"
+done
+
+# The command's own name can be hidden, given by its path or put after a wrapper.
+for _c in "\$'cat' dirty.log" "\$'\\x63at' dirty.log" '$"cat" dirty.log' '=cat dirty.log' '/bin/c?t dirty.log' '{cat,dirty.log}' \
+          'c=cat; $c dirty.log' 'ca$@t dirty.log' 'ca${x}t dirty.log' '`echo cat` dirty.log' '/bin/cat dirty.log' \
+          'cat<dirty.log' 'env -i cat dirty.log' 'timeout 5 cat dirty.log' 'sudo -u me cat dirty.log' \
+          'c"a"t .env' 'c\at .env | wc' '/bin/cat .env' "\$'cat' \$'.\\x65nv'"; do
+  assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+
+# Less common tools print a file just as well.
+for _c in fold rev pr column 'paste -s' expand fmt 'iconv -f utf8' 'join x' 'comm x' shuf 'mawk 1' split 'look t' 'dd if=x <' \
+          'tr a b <' 'mapfile x <' gcat ggrep\ x 'busybox cat' zstdcat textutil\ -stdout 'git diff --no-index /dev/null'; do
+  assert_eq "denied: $_c dirty.log" "deny" "$(decision Bash "$(bash_of "$_c dirty.log")")"
+done
+for _c in 'ls -l dirty.log' 'wc -l dirty.log' 'rm dirty.log' 'mv dirty.log old.log' 'git add dirty.log' 'test -f dirty.log' \
+          'ls -la .env' 'chmod 600 .env' 'git commit -m "print, join and split *.log"' 'npm install' '[ -f dirty.log ] && ls' 'wp db query "SELECT COUNT(*) FROM t"'; do
+  assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
+done
+
+# A program that runs a command, or lists files, from its own code.
+for _c in "awk 'BEGIN{system(\"cat *.log\")}'" "python3 -c 'import os; os.system(\"cat *.log\")'" \
+          "python3 -c 'import glob; print(open(glob.glob(\"*.log\")[0]).read())'" "perl -e 'print <*.log>; print \`cat *.log\`'" \
+          "ruby -e 'puts \`cat *.log\`'" "node -e 'require(\"child_process\").execSync(\"cat *.log\")'" \
+          "php -r 'echo shell_exec(\"cat *.log\");'" $'python3 - <<\'X\'\nimport os; os.system("cat *.log")\nX'; do
+  assert_eq "denied: ${_c//$'\n'/ / }" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+# A lone * is left out there when it is multiplication, not when something reads it.
+for _c in "python3 -c 'import os; os.system(\"cat *\")'" "python3 -c 'import glob; print(open(glob.glob(\"*\")[0]).read())'" \
+          "perl -e 'system(\"head -5 *\")'"; do
+  assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+# A big program given by its path is run, not read; a script by such a name can hold anything.
+mkdir -p "$WORK/bin"; printf '\0' | dd of="$WORK/bin/node" bs=1 seek=120000000 2>/dev/null; chmod +x "$WORK/bin/node"
+cp "$WORK/dirty.log" "$WORK/bin/python"; chmod +x "$WORK/bin/python"
+assert_eq "denied: a script in bin/ that holds a credential" "deny" "$(decision Bash "$(bash_of "cat $WORK/bin/python")")"
+for _c in "perl -pi -e 's/a/**fixed** (\`x1\` on \`main\`)/' notes.txt" "$WORK/bin/node notes.txt" \
+          "python3 -c 'import os; print(os.getcwd(), 3 * 4)'""awk '{print \$1 * 2}' notes.txt" "sed 's/.*log//' notes.txt"; do
+  assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
+done
+rm -rf "$_ext" "$WORK/extlink" "$WORK/sub" "$WORK/bin" "$WORK/dirty.log" "$WORK/.env" "$WORK/notes.txt"
 
 # ============================================================================
 echo -e "\n${CYAN}=== The reply is valid JSON whatever the file is called ===${NC}\n"

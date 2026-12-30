@@ -697,6 +697,10 @@ record deny "$(decision_of "$T_OUT")" "a commit check that never finishes is den
 record 0 "$(find "$SLOW/tmp" -mindepth 1 | wc -l | tr -d ' ')" "and its copy of the files is removed"
 timed_guard none "$(jq -n '{tool_name:"Bash", tool_input:{command:"pkill -f my-dev-server"}}')"
 record none "$(decision_of "$T_OUT")" "the same command passes when the check is quick"
+# Checks that break off part-way have cleared nothing: ask, don't pass.
+awk '/^READ_VERBS=/ { print "exit 3" } { print }' "$GUARD" > "$SLOW/broken.sh"
+record ask "$(decision_of "$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | bash "$SLOW/broken.sh")")" \
+  "checks that stop with an error ask"
 rm -rf "$SLOW"
 
 echo ""

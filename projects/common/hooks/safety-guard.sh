@@ -177,8 +177,12 @@ if [[ "$GUARD_MODE" == hook && -z "$GUARD_PARENT" ]]; then
   # The end mark is a character decide never prints. Without it, time ran out. stderr is
   # dropped because a leftover process holding it open would keep Claude Code waiting.
   if IFS= read -r -t "$GUARD_TIME_LIMIT" -d $'\001' _reply \
-       < <(exec 2>/dev/null; printf '%s' "$input" | "$BASH" "${BASH_SOURCE[0]}" --checks "$$"; printf '\001'); then
-    printf '%s' "$_reply"
+       < <(exec 2>/dev/null; printf '%s' "$input" | "$BASH" "${BASH_SOURCE[0]}" --checks "$$"; printf '\002%s\001' "$?"); then
+    # The checks always exit 0. Anything else means they broke off, so nothing is known.
+    if [[ "${_reply##*$'\002'}" != 0 ]]; then
+      decide ask "The safety guard's checks stopped before they finished (status ${_reply##*$'\002'}), so this call was not checked. Read it yourself before approving, and run ai-config --doctor."
+    fi
+    printf '%s' "${_reply%$'\002'*}"
     exit 0
   fi
   exec 2>/dev/null   # bash reports the processes it kills
@@ -557,7 +561,7 @@ secret_scan() {
 # the way the shell does, so "my dir/app.log" stays one word. Each is prefixed with G when it
 # holds an unquoted wildcard or brace, which the shell expands, else with L; in lowercase (g, l)
 # when the command spells it differently (.e"n"v), so checks on the raw text can't have seen it.
-# The default in ${x:-word} is given as words of its own. Comments are skipped. A last line
+# The word in ${x:-word} and both in ${x/old/new} are given as words of their own. Comments are skipped. A last line
 # "Uopen" means the quoting couldn't be followed to the end, so the words can't be trusted.
 shell_words() {
   LC_ALL=C awk '
@@ -573,9 +577,18 @@ shell_words() {
       else if (e == "x") { base = 16; max = 2; k = i + 2 }
       else if (e == "u") { base = 16; max = 4; k = i + 2 }
       else if (e == "U") { base = 16; max = 8; k = i + 2 }
+      if (e == "x" && substr($0, k, 1) == "{") {   # \x{65}
+        k++; while (substr($0, k, 1) ~ /[0-9A-Fa-f]/) k++
+        w = w "*"; g = 1
+        return substr($0, k, 1) == "}" ? k : k - 1
+      }
       if (!base) {
         if (e ~ /[abeEfnrtv]/) { w = w "?"; g = 1; return i + 1 }
-        if (e == "c") { w = w "?"; g = 1; return i + 2 }
+        if (e == "c") {
+          w = w "*"; g = 1
+          if (substr($0, i + 2, 1) !~ /[\\\047]/) return i + 2
+          lost = 1; return i + 1   # bash and zsh end $\047\c\\\047\047 at different quotes
+        }
         w = w e
         return i + 1
       }
@@ -601,10 +614,13 @@ shell_words() {
         else if (c == "$" && substr($0, i + 1, 1) == "$") { w = w "$$"; i++ }   # the process id
         else if (c == "$" && substr($0, i + 1, 1) == "{") {
           open++; ends[open] = 0; i++
-          if (match(substr($0, i + 1), /^[A-Za-z0-9_@*#!]+(\[[^]]*\])?:?[-+=]/)) {
+          if (match(substr($0, i + 1), /^[!#]?([A-Za-z0-9_]+|[-@*#?$!])(\[[^]]*\])?:?[-+=?]/)) {
             flush(); ends[open] = 1; i += RLENGTH; was = i + 1
+          } else if (match(substr($0, i + 1), /^[!#]?([A-Za-z0-9_]+|[-@*#?$!])(\[[^]]*\])?\/[\/#%]?/)) {
+            flush(); ends[open] = 2; i += RLENGTH; was = i + 1   # ${x/old/new}: two words
           } else w = w "${"
         }
+        else if (c == "/" && open && ends[open] == 2) { flush(); ends[open] = 1; was = i + 1 }
         else if (c == "}" && open) { if (ends[open--]) { flush(); was = i + 1 } else w = w c }
         else if (q == "\"") { if (c == q) q = ""; else w = w c }
         else if (c == "$" && substr($0, i + 1, 1) == "\047") { q = "$"; i++ }
@@ -612,10 +628,13 @@ shell_words() {
         else if (c == "\047" || c == "\"") { q = c; if (open) nested = 1 }
         # A comment starts only where a word would: not after "\ " or a joined line, or in ${…}.
         else if (c == "#" && !open && w == "" && !(i == 1 && cont) && (i == 1 || substr($0, i - 1, 1) ~ /[ \t;&|()]/)) {
-          if (nested) lost = 1   # quotes inside ${…} are followed only roughly
+          if (nested || qual) lost = 1   # quotes inside ${…} are followed only roughly; zsh: *( # )
           break
         }
-        else if (c ~ /[ \t;&|()<>`]/) { flush(); was = i + 1 }
+        else if (c ~ /[ \t;&|()<>`]/) {
+          if (c == "(") qual = (i > 1 && substr($0, i - 1, 1) !~ /[ \t;&|(<>=$]/); else if (c == ")") qual = 0
+          flush(); was = i + 1
+        }
         else { if (c ~ /[*?{[]/) g = 1; w = w c }
         r = r substr($0, was, i - was + 1)
       }
@@ -626,38 +645,106 @@ shell_words() {
 }
 
 # drop_heredocs — the command on stdin without its heredoc bodies, whose wildcards the shell
-# never expands. A body stays when its end line is missing or the << is inside quotes.
+# never expands. It follows quotes, $(…), `…`, ${…} and $((…)) to tell a heredoc from a << in a
+# string, a comment or arithmetic. An unquoted heredoc that runs $(…) or backticks keeps its
+# body. When a heredoc can't be placed for certain, everything is kept and the status is 3.
 drop_heredocs() {
   LC_ALL=C awk '
+    # ctx[sp]: C code, P (…) or $(…), B backticks, V ${…}, W ${…} in double quotes,
+    # R ((…)), D double quotes, S single quotes, A $\047…\047
+    function push(t) { ctx[++sp] = t }
+    function code(t) { return t == "C" || t == "P" || t == "B" }
+    # heredoc(s, i): reads the << at i; returns the position of its last character.
+    function heredoc(s, i,   c, d, q) {
+      i += 2; q = 0; d = ""
+      dash[np + 1] = 0
+      if (substr(s, i, 1) == "-") { dash[np + 1] = 1; i++ }
+      while (substr(s, i, 1) ~ /[ \t]/) i++
+      for (; (c = substr(s, i, 1)) != ""; i++) {
+        if (c == "\047" || c == "\"") {
+          q = 1
+          for (i++; substr(s, i, 1) != c; i++) { if (i > length(s)) { lost = 1; return i }; d = d substr(s, i, 1) }
+        }
+        else if (c == "\\") { q = 1; i++; d = d substr(s, i, 1) }
+        else if (c ~ /[ \t;&|<>()]/) break
+        else { if (c == "$" || c == "`") lost = 1; d = d c }
+      }
+      if (d == "" && !q) lost = 1
+      np++; tag[np] = d; quoted[np] = q; at[np] = sp; seen++
+      return i - 1
+    }
     { line[NR] = $0 }
     END {
-      for (i = 1; i <= NR; i++) {
-        print line[i]
-        if (!match(line[i], /<<-?[ \t]*["\047]?[A-Za-z_][A-Za-z0-9_]*/)) continue
-        pre = substr(line[i], 1, RSTART - 1); tag = substr(line[i], RSTART, RLENGTH)
-        if (pre ~ /\$\047/) continue   # $\047…\047 has its own escapes, so quotes can\047t be counted
-        sub(/"\$\(/, "", pre)   # -m "$(cat <<EOF: the << is inside the substitution, not quoted
-        if (gsub(/"/, "", pre) % 2 || gsub(/\047/, "", pre) % 2) continue
-        if (pre ~ /<$/ || pre ~ /(^|[ \t;&|()])#/) continue   # a <<< string, or a comment
-        dash = (tag ~ /^<<-/); quoted = (tag ~ /["\047]/)
-        # The whole end word must have matched: <<EOF-1 ends at EOF-1, not at EOF.
-        rest = substr(line[i], RSTART + RLENGTH)
-        if (quoted) { if (rest !~ /^["\047]/) continue; rest = substr(rest, 2) }
-        if (rest !~ /^([ \t;&|<>()]|$)/) continue
-        sub(/^<<-?[ \t]*["\047]?/, "", tag)
-        live = 0
-        for (j = i + 1; j <= NR; j++) {
-          t = line[j]
-          if (dash) sub(/^\t+/, "", t)
-          if (t == tag) break
-          if (!quoted && t ~ /\$\(|`/) live = 1
+      sp = 0; push("C")
+      for (ln = 1; ln <= NR; ln++) {
+        s = line[ln]; n = length(s); out[++no] = s
+        for (i = 1; i <= n; i++) {
+          c = substr(s, i, 1); two = substr(s, i, 2); t = ctx[sp]
+          if (t == "S") { if (c == "\047") sp--; continue }
+          if (c == "\\") { if (t == "A" && substr(s, i + 1, 2) ~ /^c[\\\047]/) odd = 1; i++; continue }
+          if (t == "A") { if (c == "\047") sp--; continue }
+          if (c == "`") {
+            if (t == "B") sp--
+            else { for (k = sp; k > 0; k--) if (ctx[k] == "B") lost = 1; push("B") }
+            continue
+          }
+          if (c == "\"") { if (t == "D") sp--; else push("D"); continue }
+          if (two == "$(") { if (substr(s, i, 3) == "$((") { push("R"); depth[sp] = 2; i += 2 } else { push("P"); i++ }; continue }
+          if (two == "$[") { odd = 1; continue }
+          if (two == "${") { push(t == "D" || t == "W" ? "W" : "V"); i++; continue }
+          if (t == "D") continue
+          if (c == "}" && (t == "V" || t == "W")) { sp--; continue }
+          if (t == "W") continue
+          if (two == "$\047") { push("A"); i++; continue }
+          if (c == "\047") { push("S"); continue }
+          if (t == "V") continue
+          if (t == "R") {
+            # Two subshells, ((a) | (b)), look like arithmetic up to here.
+            if (two == "<<") lost = 1
+            if (c == "(") depth[sp]++
+            else if (c == ")") {
+              if (depth[sp] == 2 && substr(s, i + 1, 1) != ")") lost = 1
+              if (--depth[sp] == 0) sp--
+            }
+            continue
+          }
+          if (two == "((") { push("R"); depth[sp] = 2; i++; continue }
+          if (c == "(") { push("P"); if (i > 1 && substr(s, i - 1, 1) !~ /[ \t;&|(<>=]/) qual = 1; continue }
+          if (c == ")") { qual = 0; if (t == "P") sp--; continue }
+          if (c == "#" && !(i == 1 && joined) && (i == 1 || substr(s, i - 1, 1) ~ /[ \t;&|()]/)) {
+            if (t == "B") lost = 1
+            if (qual) odd = 1   # zsh: no comment inside *(…)
+            break
+          }
+          if (two == "<<") { if (substr(s, i, 3) == "<<<") i += 2; else i = heredoc(s, i) }
         }
-        if (j > NR) continue
-        # An unquoted heredoc still runs $(…) and backticks, so that body stays. It is printed
-        # here, so a << inside it is never taken for another heredoc.
-        if (live) for (k = i + 1; k < j; k++) print line[k]
-        i = j
+        joined = (i > n + 1)   # the line ended in a backslash
+        if (!np) continue
+        if (!code(ctx[sp]) || joined) { lost = 1; break }
+        for (k = 1; k <= np; k++) if (at[k] != sp) lost = 1   # its line opens or closes something
+        if (lost) break
+        for (k = 1; k <= np && !lost; k++) {
+          live = 0
+          for (j = ln + 1; j <= NR; j++) {
+            b = line[j]
+            if (dash[k]) sub(/^\t+/, "", b)
+            if (b == tag[k]) break
+            if (!quoted[k] && b ~ /\$[({[]|`/) live = 1
+          }
+          if (j > NR) { lost = 1; break }
+          if (live) for (m = ln + 1; m < j; m++) out[++no] = line[m]
+          ln = j
+        }
+        np = 0
+        if (lost) break
       }
+      all = ""
+      for (j = 1; j <= NR; j++) all = all line[j] "\n"
+      # A ")" in a case pattern, or $[…], would end a $(…) early here.
+      if (seen && (sp != 1 || odd || (all ~ /(^|[^A-Za-z0-9_])case[ \t]/ && all ~ /\(/))) lost = 1
+      if (all !~ /<</) lost = 0   # no heredoc, so nothing to be unsure about
+      if (lost) { printf "%s", all; exit 3 }
+      for (j = 1; j <= no; j++) print out[j]
     }'
 }
 
@@ -690,7 +777,7 @@ expand_braces() {
 # Prints "//pid N" for each search it runs, so the caller can stop it, and "//end" once every
 # path is out.
 expand_glob() {
-  local w="$1" base pat rest follow=-P
+  local w="$1" base pat rest depth follow=-P
   _glob_step compgen -G "$w"
   if [[ "$w" == *'**'* ]]; then
     base="${w%%[*?[]*}"
@@ -699,9 +786,11 @@ expand_glob() {
     [[ "$w" != *'***'* ]] || follow=-L   # zsh: *** also follows links
     _glob_step find "$follow" "$base" \( -type f -o -type l \) -path "$pat"
     # A link named after the ** (**/link/*.txt) is followed only as deep as the pattern goes:
-    # following every link takes too long in a node_modules full of them.
-    rest="${w##*\*\*/}"; rest="${rest//[^\/]/}"
-    [[ -z "$rest" || "$follow" == -L ]] || _glob_step _glob_links "$base" "$pat" "${#rest}"
+    # following every link takes too long in a node_modules full of them. With another ** after
+    # it there is no such depth, and the caller's time limit applies.
+    rest="${w#*\*\*/}" depth=99
+    [[ "$rest" == *'**'* ]] || { depth="${rest//[^\/]/}"; depth="${#depth}"; }
+    [[ "$rest" != */* || "$follow" == -L ]] || _glob_step _glob_links "$base" "$pat" "$depth"
   fi
   printf '//end\n'
 }
@@ -2329,12 +2418,12 @@ cmd_scan="$(printf '%s\n' "$cmd" | strip_data_heredocs)"
 # Fail closed: a command that also runs something (cat > run.sh <<'EOF' … EOF; bash run.sh)
 # may execute what the heredoc wrote, so then nothing is stripped.
 _runs_re='(^|[;&|(`[:space:]])(bash|sh|zsh|dash|ksh|fish|source|\.|eval|exec|python[0-9.]*|node|deno|bun|perl|ruby|php|osascript|make|npm|npx|pnpm|yarn|composer)([[:space:]]|$)|(^|[;&|(`])[[:space:]]*\.{1,2}/'
-_scan_flat="$(lower "$cmd_scan")"; _scan_flat="${_scan_flat//$'\n'/;}"
+# tr, here and below: bash 3.2 needs tens of seconds to replace text in a long command.
+_scan_flat="$(lower "$cmd_scan" | tr '\n' ';')"
 if [[ "$cmd_scan" != "$cmd" ]] && [[ "$_scan_flat" =~ $_runs_re ]]; then
   cmd_scan="$cmd"
 fi
-lc="$(lower "$cmd_scan")"
-lc="${lc//$'\n'/;}"
+lc="$(lower "$cmd_scan" | tr '\n' ';')"
 
 m() { [[ "$lc" =~ $1 ]]; }
 
@@ -2344,7 +2433,7 @@ m() { [[ "$lc" =~ $1 ]]; }
 # working tree, index and history with git. Every other form is denied: Claude never changes
 # which files the guard treats as ordinary. A commit message in a quoted heredoc is data.
 _al_raw="$(lower "$cmd")"
-_al_flat="${_al_raw//[\"\'\\]/}"
+_al_flat="$(printf '%s' "$_al_raw" | tr -d "\"'\\\\")"
 if [[ "$_al_flat" == *"$ALLOW_FILE"* || "$_al_flat" =~ ai-config\.[a-z]*[*?[] || "$_al_flat" =~ [*?]\.?allow ]]; then
   _al_check="$_al_raw"
   _al_first="${_al_raw%%$'\n'*}"
@@ -2631,7 +2720,30 @@ done <<EOF
 $(printf '%s' "$lc_paths" | tr -c 'a-z0-9._/~*@+:%-' '\n')
 EOF
 
-READ_VERBS="${S}(cat|zcat|gzcat|bzcat|xzcat|zless|zmore|zgrep|gunzip|unzip|less|more|head|tail|bat|batcat|nl|tac|strings|xxd|od|hexdump|base64|source|\.|grep|egrep|fgrep|rg|ag|ack|awk|gawk|sed|cut|sort|uniq|diff|cmp|jq|yq|cp|scp|rsync|curl|wget|nc|ncat|openssl|gpg|vi|vim|nvim|nano|emacs|code|open|pbcopy|xclip|python|python3|node|deno|php|ruby|perl|export|dotenv|tee|zip|tar|echo|printf|eval|read)([[:space:]]|$)"
+# Each may follow a wrapper (env, nice, timeout 5 …) or be given by its path (/bin/cat).
+_wrap='((env|nice|sudo|doas|timeout|gtimeout|stdbuf|caffeinate|ionice|setsid|nohup|time|command|exec|builtin|noglob|nocorrect|xargs|busybox|toybox)([[:space:]]+(-[^[:space:];&|]*|[0-9.]+[smhd]?|[a-z_][a-z0-9_]*=[^[:space:];&|]*))*[[:space:]]+)*([a-z0-9_.~-]*/)*'
+READ_VERBS="${S}${_wrap}(cat|zcat|gzcat|bzcat|xzcat|zless|zmore|zgrep|gunzip|unzip|less|more|head|tail|bat|batcat|nl|tac|strings|xxd|od|hexdump|base64|source|\.|grep|egrep|fgrep|rg|ag|ack|awk|gawk|sed|cut|sort|uniq|diff|cmp|jq|yq|cp|scp|rsync|curl|wget|nc|ncat|openssl|gpg|vi|vim|nvim|nano|emacs|code|open|pbcopy|xclip|python|python3|node|deno|php|ruby|perl|export|dotenv|tee|zip|tar|echo|printf|eval|read|rev|fold|pr|column|colrm|paste|expand|unexpand|fmt|iconv|join|comm|shuf|split|csplit|look|dd|tr|m4|install|ditto|pax|cpio|tsort|ptx|mawk|nawk|ed|ex|view|vimdiff|sdiff|diff3|colordiff|delta|hd|hexyl|most|glow|lolcat|pygmentize|highlight|textutil|say|base32|basenc|uuencode|xzgrep|bzgrep|zegrep|zfgrep|zstdcat|zstdgrep|lzcat|lz4cat|lzgrep|bunzip2|unxz|7z|bun|lua|tclsh|osascript|sqlite3|mapfile|readarray|print|g(cat|head|tail|nl|tac|od|grep|sed|cut|sort|uniq|cp|fold|pr|paste|expand|fmt|join|comm|shuf|split|dd|tr|base64))([[:space:]<>;&|)]|$)|${S}${G}[^;&|]*--no-index"
+# The ones that are rarely anything but a command, wherever the word stands (sudo -u me cat x).
+READ_WORDS='[gz]?cat|[bx]zcat|tac|[g]?(head|tail|nl|od|sed|sort|cut)|less|more|bat|strings|xxd|hexdump|base64|[efgz]?grep|rg|awk|gawk|mawk|nawk|jq|yq|cp|scp|rsync'
+# A command name the shell works out: $c x, ca$@t x, /bin/c?t x, =cat x (zsh), `echo cat` x.
+# A wildcard on its own is no name: SELECT COUNT(*).
+_nc="[^][:space:];&|()<>=[{\"']"
+_odd_name="${S}(${_nc}*[\$\`]|${_nc}*[a-z/]${_nc}*[*?{[]|[*?]+[a-z]|[{][a-z./]+,|=[a-z])"
+
+# The command's words as the shell reads them, without heredoc bodies.
+_glob_lost=""
+_glob_src="$(printf '%s\n' "$cmd" | drop_heredocs)" || _glob_lost=1
+_shell_words="$(printf '%s\n' "$_glob_src" | shell_words)"
+_unquoted="$(printf '%s' "$lc" | tr -d "\"'\\\\")"   # tr: bash 3.2 is slow at this on long text
+# names_reader — a command that prints files, also when its name is quoted (c"a"t, $'cat').
+names_reader() {
+  m "$READ_VERBS" || [[ "$_unquoted" =~ $READ_VERBS || "$cmd" == *"\$'"* || "$cmd" == *'$"'* ]]
+}
+# reads_file — the same, or a name the shell works out, or one standing anywhere as a word.
+reads_file() {
+  names_reader || [[ "$lc" =~ $_odd_name ]] \
+    || LC_ALL=C grep -qixE "[GL](.*/)?($READ_WORDS)" <<< "$_shell_words"
+}
 
 if [[ -z "$secret" && -n "$ign_edit" ]]; then
   decide ask "This command touches an ignore file and references '${ign_edit}'. Confirm it does not expose secret values."
@@ -2653,7 +2765,7 @@ if [[ -n "$secret" ]]; then
 
   if ref_m "$TEMPLATE_COPY"; then
     decide ask "This copies a template over '${secret}' and would overwrite existing secrets. Confirm it is intended."
-  elif ref_m "$READ_VERBS"; then
+  elif ref_m "$READ_VERBS" || { [[ -z "$IGN_REST" ]] && names_reader; }; then
     decide deny "Blocked by ai-config safety guard: '${secret}' $SECRET_REASON"
   elif ref_m "$EXISTENCE_ONLY" && ! ref_m '[|>]|\$\(|`'; then
     :
@@ -2667,8 +2779,7 @@ fi
 # The checks above match on the path. This one opens the file. Tokens come from the
 # original command, not the lowercased copy, so paths survive on a case-sensitive
 # filesystem. Every file is scanned; a command naming too many to check is denied.
-_unquoted="$(printf '%s' "$lc" | tr -d "\"'\\\\")"   # tr: bash 3.2 is slow at this on long text
-if m "$READ_VERBS" || [[ "$_unquoted" =~ $READ_VERBS ]]; then
+if reads_file; then
   # `cd dir; cat x` reads dir/x. A relative name is scanned as written and under every
   # directory the command cds into (fail closed: which one applies depends on order).
   CD_DIRS=()
@@ -2689,6 +2800,12 @@ if m "$READ_VERBS" || [[ "$_unquoted" =~ $READ_VERBS ]]; then
   # written (a wildcard, a quoted name), which the path check above can't have seen.
   add_scan_file() {
     [[ -f "$1" ]] || return 0
+    # A program given by its path (/usr/local/bin/node x.js) is run, not read, and can be larger
+    # than all that may be scanned. Compiled ones only: the scan passes over those anyway.
+    if [[ "$1" == */bin/* && -x "$1" ]] \
+       && [[ "$(LC_ALL=C head -c 512 -- "$1" 2>/dev/null | LC_ALL=C tr -d '\000' | wc -c)" -lt "$(LC_ALL=C head -c 512 -- "$1" 2>/dev/null | wc -c)" ]]; then
+      return 0
+    fi
     # Marked even when already listed: grep -v .env .en* names it first as the pattern.
     [[ -z "${2:-}" || "$reached" == *$'\n'"$1"$'\n'* ]] || reached+="$1"$'\n'
     [[ "$seen_files" != *$'\n'"$1"$'\n'* ]] || return 0
@@ -2716,11 +2833,12 @@ if m "$READ_VERBS" || [[ "$_unquoted" =~ $READ_VERBS ]]; then
   }
   # Each word below starts with G (the shell expands its wildcards) or L (a literal name).
   # A shell given a string or a heredoc (bash -c "cat *.log") expands what is inside it too.
-  _glob_src="$(printf '%s\n' "$cmd" | drop_heredocs)"
-  _shell_words="$(printf '%s\n' "$_glob_src" | shell_words)"
-  _inner="" _strings="" _inner_re='(^|[^a-z0-9_.-])(bash|sh|zsh|dash|ksh|ash|fish|busybox|eval|source)([^a-z0-9_.-]|$)|(^|[;&|({`])[[:space:]]*\.[[:space:]]'
+  _inner="" _strings="" _not_files='^G$' _inner_re='(^|[^a-z0-9_.-])(bash|sh|zsh|dash|ksh|ash|fish|busybox|eval|source)([^a-z0-9_.-]|$)|(^|[;&|({`])[[:space:]]*\.[[:space:]]'
   # These are ordinary words too, so they count only where a command name goes.
   _runs_re='(^|[;&|({`!]|[[:space:]](then|do|else)[[:space:]])[[:space:]]*(([a-z0-9_./-]*/)?(sudo|doas|env|nohup|time|nice|exec|command|builtin|timeout|caffeinate)[[:space:]]([^;&|]*[[:space:]])?|[a-z_][a-z0-9_]*=[^[:space:]]*[[:space:]]+)*([a-z0-9_./-]*/)?(trap|su|runuser|watch|script|parallel|flock|at|batch|screen|tmux|entr|expect|hyperfine|ddev[[:space:]]+exec|(npx|npm|pnpm|yarn)[[:space:]]([^;&|]*[[:space:]])?(-c|--call))([[:space:]=]|$)'
+  _code_re='(^|[^a-z0-9_.-])([gmn]?awk|python[0-9.]*|perl[0-9.]*|ruby|node|deno|bun|php|lua|tclsh|osascript|sed|vim?|nvim|ex)([^a-z0-9_.-]|$)'
+  # What it calls to run something or list files; backticks only where they run a command.
+  _opens_re='(system|popen|shell_exec|passthru|exec[a-z]*|spawn[a-z]*|check_output|subprocess\.[a-z_]+|i?glob|glob\.[a-z]+)[[:space:]]*\(|getline|do shell script|(perl|ruby|php)[^a-z].*(`[a-z/]+[[:space:]][^`]*[*?]|qx|%x|<[^>;[:space:]]*[*?])|(vim?|ex)[[:space:]].*![a-z]'
   # Names are compared without their quotes, and also as the shell decodes them.
   _flat="$(lower "$_glob_src" | tr '\n' ';' | tr -d "\"'\\\\")"
   _cooked="$(lower "$_shell_words" | sed 's/^.//' | tr '\n' ' ')"
@@ -2728,6 +2846,16 @@ if m "$READ_VERBS" || [[ "$_unquoted" =~ $READ_VERBS ]]; then
     _inner="$cmd"
     # The string's own words, with the quotes inside it resolved: bash -c 'cat .e"n"v'.
     _strings="$(printf '%s\n' "$_shell_words" | sed 's/^.//' | grep '[[:space:]]' | shell_words)"
+  elif [[ "$_flat" =~ $_code_re && "$(lower "$cmd")" =~ $_opens_re ]]; then
+    # Python, awk, Perl … that runs a command or lists files itself. A lone * is
+    # multiplication there far more often than a wildcard, unless something reads it.
+    _inner="$cmd"
+    if [[ -z "$_glob_lost" && "$_glob_src" != *'$('* && "$_glob_src" != *'`'* && "$_shell_words" != *Uopen ]] \
+       && [[ ! "$(tr '\n' ';' <<< "$_al_flat")" =~ ($READ_WORDS)[[:space:]]([^\;\&\|]*[[:space:]])?[*/]*[*]|glob[a-z.]*\([^\)]*[*]|\<[*] ]]; then
+      _not_files='^G[*/]*$'
+    fi
+  elif [[ -n "$_glob_lost" ]]; then
+    _inner="$cmd"
   elif [[ "$_glob_src" == *'$('* || "$_glob_src" == *'`'* || "$_shell_words" == *Uopen ]]; then
     _inner="$_glob_src"   # "$(cat *.log)" expands inside its double quotes
   fi
@@ -2774,7 +2902,8 @@ if m "$READ_VERBS" || [[ "$_unquoted" =~ $READ_VERBS ]]; then
   done <<EOF
 $({ printf '%s\n' "$cmd" | tr -c 'A-Za-z0-9._/~*@+:%-' '\n' | sed 's/^/L/'
     printf '%s\n' "$_shell_words" "$_strings"
-    [[ -z "$_inner" ]] || printf '%s\n' "$_inner" | tr ' \t;&|()<>`="'"'" '\n' | sed 's/^/G/'
+    [[ -z "$_inner" ]] || printf '%s\n' "$_inner" | tr ' \t;&|()<>`="'"'" '\n' | sed 's/^/G/' \
+      | grep -vE -e "$_not_files"
   } | LC_ALL=C awk 'length($0) > 1 && !seen[$0]++')
 EOF
 
@@ -3041,7 +3170,7 @@ kill_risk() { # $1 = pkill|killall, $2 = its arguments (original case); prints a
   (( patterns == 0 )) && [[ " $args " != *" -F "* ]] && printf 'it names no process, so it can signal everything the user runs'
 }
 # $(…) and `…` become one placeholder value, so their parentheses and quotes don't cut the arguments.
-kill_src=$(printf '%s\n' "${cmd//$'\n'/;}" | sed -E 's/\$\([^()]*\)/SUBST/g; s/`[^`]*`/SUBST/g')
+kill_src=$({ printf '%s' "$cmd" | tr '\n' ';'; echo; } | sed -E 's/\$\([^()]*\)/SUBST/g; s/`[^`]*`/SUBST/g')
 kill_segs=$(printf '%s\n' "$kill_src" | grep -oE "(^|[;&|({\`]|\\\$\\()[[:space:]]*((sudo|command|exec|nohup)[[:space:]]+)*(pkill|killall)([[:space:]]+[^;&|)]*)?" || true)
 while IFS= read -r seg; do
   [[ -z "$seg" ]] && continue
@@ -3266,7 +3395,7 @@ done
 # .claude/settings*, .claude/hooks/ and ai-config.conf decide what this guard enforces. A list
 # of commands that write can't be complete (python3 -c "open(…,'w')"), so any command that names
 # them asks unless every part of it is known only to read.
-_cfg_flat="${lc//[\"\'\\]/}"
+_cfg_flat="$_unquoted"
 _cfg_end='([[:space:];&|)]|$)'
 _cfg_re='\.claude/+(\./+)*(settings|hooks|[^/[:space:];&|]*[*?[]|\{[^}]*(settings|hooks)|[^[:space:];&|]*\.\.)|ai-config\.(conf|[a-z]*[*?[])'
 # The folder itself: moved into, or removed as a whole.

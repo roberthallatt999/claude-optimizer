@@ -130,10 +130,13 @@ mac="$work/mac-scripts"
 mkdir -p "$mac" "$work/bin"
 printf 'helper() { :; }\n' > "$mac/functions.sh"
 write_site_script() { # write_site_script <upgrade|sync> [STAGING_DOMAIN line]
+  # Set outside the heredoc: bash 3.2 (macOS) would keep the backslashes of \" there.
+  local staging='STAGING_DOMAIN="stg.example.org"'
+  [[ $# -lt 2 ]] || staging="$2"
   cat > "$site/.admin-scripts/$1.sh" <<EOS
 #!/bin/bash
 PRODUCTION_DOMAIN="example.org"
-${2-STAGING_DOMAIN=\"stg.example.org\"}
+$staging
 FUNCTIONS=$mac
 . \$FUNCTIONS/functions.sh
 echo "SCRIPT:$1 ARGS:\$*"
