@@ -675,10 +675,8 @@ fill_variables() {
           for (k = 1; k <= n; k++) if (part[k] != "") fill(pre part[k] post, round + 1, unsure)
         }
       }
-      if (name in partly || !count[name]) {
-        if (!(name in partly) && name in ENVIRON) fill(pre ENVIRON[name] post, round + 1, unsure)
-        else fill(pre "*" post, round + 1, 1)
-      }
+      if (name in ENVIRON) fill(pre ENVIRON[name] post, round + 1, unsure)
+      if (name in partly || !(count[name] || name in ENVIRON)) fill(pre "*" post, round + 1, 1)
     }
     # own(v, name, base): v with $name, its own earlier value, replaced by base.
     function own(v, name, base,   out, len) {
@@ -696,11 +694,9 @@ fill_variables() {
     {
       w = substr($0, 2)
       # read x, printf -v x … give a value that isn\047t in the command.
-      # An option (or a redirection) may be followed by its own argument: read -t 5 x.
-      if (target && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) { partly[w] = 1; target--; option = 0 }
-      else if (w ~ /^(-|[0-9]*[<>])/) option = 1
-      else if (option) option = 0
-      else target = 0
+      # Options and redirections can stand between them, and the words don\047t show where the
+      # command ends, so the next few names all count.
+      if (target && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) { partly[w] = 1; target-- }
       if (w ~ /^(read|mapfile|readarray|getopts)$/) target = 9
       if (w == "-v") target = 1
       # for x in a b; do: a and b are its values.
@@ -718,8 +714,9 @@ fill_variables() {
           else {
             seen = count[name]
             for (k = 1; k <= seen; k++) add(name, own(v, name, value[name, k]))
-            if (name in partly) add(name, own(v, name, "*"))
-            else if (!seen) add(name, own(v, name, name in ENVIRON ? ENVIRON[name] : "*"))
+            # A loop, a function or a subshell can run it again, or before the others.
+            if (name in ENVIRON) add(name, own(v, name, ENVIRON[name]))
+            if (own(v, name, "*") != "*") add(name, own(v, name, "*"))
           }
         }
       }

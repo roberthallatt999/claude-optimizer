@@ -515,12 +515,13 @@ for _c in 'a=dirty; cat $a.log' 'a=dirty; cat "${a}.log"' "S=$WORK; cat \$S/dirt
           "for a in $(seq -s ' ' 1 30); do for b in $(seq -s ' ' 1 30); do for c in x y z; do cat \$a\$b\$c.log; done; done; done" \
           'export a=dirty; cat ./$a.log' 'cat $PWD/dirty.log' "cd /; cd $WORK; cat \$PWD/dirty.log" 'a="x dirty.log"; cat $a' \
           'a=x; read a < notes.txt; cat ${a}ty.log' 'TMPDIR=dirty; TMPDIR=$TMPDIR.log; cat $TMPDIR' \
+          'a=dir; for i in t y; do a=$a$i; done; cat $a.log' '(TERM=x); cat $TERM.log' 'a=x; read < notes.txt a; cat ${a}ty.log' \
           'PWD=dirty; cat $PWD.log' 'a=x; read -t 5 a < notes.txt; cat ${a}ty.log' 'a=x; read -u 3 a; cat ${a}ty.log' \
           'a=x; read -p "x: " a; cat ${a}ty.log' 'a=dirty; b=$a c=$b d=$c e=$d f=$e g=$f h=$g; cat $h.log' \
           'a=$a/dirty; a=dirty; cat $a.log' "a=$(printf 'q%.0s' $(seq 1 1200)); a=dirty; cat \$a.log"; do
-  assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
+  assert_eq "denied: $_c" "deny" "$(TERM=dirty decision Bash "$(bash_of "$_c")")"
 done
-for _c in 'a=notes; cat $a.txt' "S=$WORK; cat \$S/notes.txt" 'for f in notes; do cat "$f"; done' 'x=1; echo $x$y' 'export PATH="/x:$PATH"; cat notes.txt' 'while read -r l; do echo "$l"; done < notes.txt' \
+for _c in 'a=notes; cat $a.txt' 'a=no; a=${a}tes; cat $a.txt' 'read -r x y < notes.txt; cat notes.txt' "S=$WORK; cat \$S/notes.txt" 'for f in notes; do cat "$f"; done' 'x=1; echo $x$y' 'export PATH="/x:$PATH"; cat notes.txt' 'while read -r l; do echo "$l"; done < notes.txt' \
           'a=dirty; ls $a.log'; do
   assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
 done
