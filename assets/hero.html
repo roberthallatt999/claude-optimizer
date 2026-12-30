@@ -2,48 +2,527 @@
 <!-- Source of assets/hero.png and assets/social-preview.png. Rebuild with assets/build.sh. -->
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<title>Claude Optimizer artwork</title>
-<style>
-  :root { --sign: #f7c600; --ink: #15233b; --road: #1f3352; --red: #c4122f; --white: #ffffff; --post: #8fa3b8; }
-  * { box-sizing: border-box; margin: 0; }
-  body { width: 1280px; height: 560px; background: var(--sign); color: var(--ink); position: relative; overflow: hidden;
-         font-family: "DIN Alternate", "Avenir Next", sans-serif; }
-  h1 { position: absolute; left: 64px; top: 52px; font: 700 108px/1 "DIN Condensed", "DIN Alternate", sans-serif; letter-spacing: -1px; }
-  h1 { white-space: nowrap; }
-  p.lead { position: absolute; left: 676px; top: 58px; width: 540px; font-size: 29px; line-height: 1.3; }
-  .road { position: absolute; left: 0; right: 0; bottom: 0; height: 366px; background: var(--road); }
-  .lane { position: absolute; left: 0; right: 0; height: 122px; }
-  .lane + .lane { border-top: 3px dashed rgb(255 255 255 / .28); }
-  .cmd { position: absolute; top: 29px; height: 64px; padding: 0 26px; border-radius: 10px; background: var(--white); color: var(--ink);
-         font: 600 29px/64px Menlo, monospace; white-space: nowrap; }
-  .says { position: absolute; top: 40px; font-size: 32px; color: var(--white); white-space: nowrap; }
-  .says.go { color: #9fe3b4; } .says.ask { color: var(--sign); } .says.no { color: #ffb3bd; }
-  svg { position: absolute; left: 0; top: 0; }
-  body.social { height: 640px; }
-  body.social h1 { top: 88px; }
-  body.social p.lead { top: 60px; font-size: 32px; }
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=1280, initial-scale=1.0">
+  <title>Claude Optimizer social preview</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Roboto+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-page: #121012;
+      --bg-terminal: #121012;
+      --bg-bar: #1a171a;
+      --bg-plate: #1d1a1d;
+      --bg-box: #19161a;
+      --ink-primary: #e9e7e7;
+      --ink-terminal: #e5e5e5;
+      --ink-secondary: #999999;
+      --ink-muted: #777777;
+      --ink-dim: #666666;
+      --ink-chip-dark: #151515;
+      --border-terminal: #242224;
+      --border-box: #292529;
+      --border-chip: #444444;
+      --dot: #333333;
+      --lime: #d7ff35;
+      --lime-highlight: #c6e930;
+      --lime-dotted: #b7d82c;
+      --state-safe: #7bed9c;
+      --state-warn: #ffb740;
+      --state-blocked: #ff6b6b;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #0a090a;
+      display: grid;
+      place-items: center;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    /* Exact 1280 x 640 GitHub Social Preview Canvas */
+    .canvas {
+      position: relative;
+      width: 1280px;
+      height: 640px;
+      background: var(--bg-page);
+      color: var(--ink-primary);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top Signal Bar: repeating acid-lime and charcoal stripes */
+    .signal-bar {
+      width: 100%;
+      height: 22px;
+      flex-shrink: 0;
+      background: repeating-linear-gradient(
+        90deg,
+        var(--lime) 0px,
+        var(--lime) 28px,
+        var(--bg-page) 28px,
+        var(--bg-page) 43px
+      );
+    }
+
+    /* Main two-column banner layout */
+    .content {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 540px 1fr;
+      gap: 48px;
+      padding: 46px 56px 48px;
+      align-items: center;
+    }
+
+    /* Left Column: Identity & Promise */
+    .left {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 100%;
+    }
+
+    .top-meta {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .shield-mark {
+      width: 34px;
+      height: 38px;
+      flex-shrink: 0;
+    }
+
+    .open-source-chip {
+      font-family: 'Roboto Mono', monospace;
+      font-size: 13px;
+      font-weight: 400;
+      letter-spacing: 1px;
+      color: #888888;
+      border: 1px solid var(--border-chip);
+      border-radius: 20px;
+      padding: 5px 14px;
+      text-transform: uppercase;
+    }
+
+    .headline-group {
+      margin-top: 22px;
+    }
+
+    .headline {
+      font-family: 'Inter', sans-serif;
+      font-size: 78px;
+      font-weight: 400;
+      line-height: 0.98;
+      letter-spacing: -2.8px;
+      color: var(--ink-primary);
+    }
+
+    .headline-row {
+      display: flex;
+      align-items: baseline;
+    }
+
+    .cursor-block {
+      display: inline-block;
+      width: 44px;
+      height: 62px;
+      background: var(--lime);
+      margin-left: 10px;
+      transform: translateY(4px);
+      flex-shrink: 0;
+    }
+
+    .pitch {
+      margin-top: 28px;
+      font-family: 'Inter', sans-serif;
+      font-size: 21px;
+      font-weight: 400;
+      line-height: 1.55;
+      color: var(--ink-primary);
+    }
+
+    .lime-chip {
+      display: inline-block;
+      background: var(--lime);
+      color: var(--ink-chip-dark);
+      font-family: 'Roboto Mono', monospace;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      line-height: 1.2;
+      padding: 4px 10px;
+      border-radius: 20px;
+      vertical-align: 2px;
+      margin: 0 2px;
+    }
+
+    .meta-strip {
+      margin-top: auto;
+      padding-top: 24px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-family: 'Roboto Mono', monospace;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    .meta-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .meta-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--lime);
+    }
+
+    /* Right Column: Stepped Lime Plate + Safety Gate Terminal */
+    .right {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .plate-wrap {
+      position: relative;
+      padding-bottom: 30px;
+    }
+
+    .plate {
+      position: relative;
+      z-index: 2;
+      background: var(--bg-plate);
+      border: 1px solid var(--border-box);
+      border-radius: 6px;
+      padding: 14px;
+    }
+
+    .plate-lip {
+      position: absolute;
+      left: 34px;
+      right: 34px;
+      bottom: 0;
+      height: 36px;
+      background: var(--lime);
+      border-radius: 0 0 12px 12px;
+      z-index: 1;
+    }
+
+    .plate-lip::before {
+      content: "";
+      position: absolute;
+      top: 5px;
+      left: 0;
+      right: 0;
+      border-top: 3px dotted var(--lime-dotted);
+    }
+
+    .terminal {
+      background: var(--bg-terminal);
+      border: 1px solid var(--border-terminal);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+
+    .terminal-bar {
+      height: 36px;
+      background: var(--bg-bar);
+      border-bottom: 1px solid var(--border-terminal);
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .terminal-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .terminal-dots span {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--dot);
+    }
+
+    .terminal-title {
+      font-family: 'Roboto Mono', monospace;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      letter-spacing: 0.2px;
+    }
+
+    .terminal-status {
+      font-family: 'Roboto Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: var(--lime);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .terminal-status::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--lime);
+    }
+
+    .terminal-body {
+      padding: 20px 22px 18px;
+      font-family: 'Roboto Mono', monospace;
+    }
+
+    .log-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border-terminal);
+      font-size: 13px;
+      color: var(--ink-dim);
+    }
+
+    .log-header-badge {
+      background: var(--lime-highlight);
+      color: var(--ink-chip-dark);
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 3px;
+      font-size: 12px;
+    }
+
+    .log-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .log-row {
+      background: var(--bg-box);
+      border: 1px solid var(--border-box);
+      border-radius: 6px;
+      padding: 15px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .log-row.is-safe {
+      border-left: 3px solid var(--state-safe);
+    }
+
+    .log-row.is-warn {
+      border-left: 3px solid var(--state-warn);
+    }
+
+    .log-row.is-blocked {
+      border-left: 3px solid var(--state-blocked);
+    }
+
+    .log-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .log-cmd-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .log-num {
+      font-size: 14px;
+      color: var(--ink-dim);
+      user-select: none;
+    }
+
+    .log-cmd {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--ink-terminal);
+      letter-spacing: -0.3px;
+    }
+
+    .log-state {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      padding: 4px 10px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+
+    .state-safe {
+      color: var(--state-safe);
+      background: rgba(123, 237, 156, 0.12);
+      border: 1px solid rgba(123, 237, 156, 0.35);
+    }
+
+    .state-warn {
+      color: var(--state-warn);
+      background: rgba(255, 183, 64, 0.12);
+      border: 1px solid rgba(255, 183, 64, 0.35);
+    }
+
+    .state-blocked {
+      color: var(--state-blocked);
+      background: rgba(255, 107, 107, 0.12);
+      border: 1px solid rgba(255, 107, 107, 0.35);
+    }
+
+    .log-desc {
+      padding-left: 28px;
+      font-family: 'Inter', sans-serif;
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+
+    .terminal-footer {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border-terminal);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .terminal-footer strong {
+      color: var(--ink-primary);
+      font-weight: 700;
+    }
+  </style>
 </head>
 <body>
-<h1>Claude Optimizer</h1>
-<p class="lead">One command teaches Claude Code how your project is built, and puts a gate in front of anything that could do damage.</p>
-<div class="road">
-  <div class="lane" style="top:0"><span class="cmd" style="left:930px">npm test</span><span class="says go" style="left:64px">Safe commands go through</span></div>
-  <div class="lane" style="top:122px"><span class="cmd" style="left:392px">git push</span><span class="says ask" style="left:64px">This one waits</span><span class="says ask" style="left:930px">until you say yes</span></div>
-  <div class="lane" style="top:244px"><span class="cmd" style="left:392px">cat .env</span><span class="says no" style="left:64px">This one is stopped</span><span class="says no" style="left:930px">Secrets stay unread</span></div>
-  <svg width="1280" height="366" viewBox="0 0 1280 366" aria-hidden="true">
-    <defs>
-      <pattern id="s" width="64" height="40" patternUnits="userSpaceOnUse" patternTransform="skewY(-32)">
-        <rect width="64" height="40" fill="#fff"/><rect width="64" height="20" fill="#c4122f"/>
-      </pattern>
-    </defs>
-    <!-- The first lane's arm is up; one arm is down across the other two. -->
-    <rect x="730" y="112" width="26" height="254" fill="url(#s)" stroke="#15233b" stroke-width="3"/>
-    <rect x="716" y="84" width="54" height="54" rx="8" fill="#8fa3b8" stroke="#15233b" stroke-width="3"/>
-    <circle cx="743" cy="111" r="15" fill="#c4122f" stroke="#15233b" stroke-width="3"/>
-  </svg>
-</div>
-<script>if (location.hash === '#social') document.body.className = 'social';</script>
+  <main class="canvas" role="img" aria-label="Claude Optimizer: One command teaches Claude Code how your project is built, and puts a gate in front of anything that could do damage. Safety Gate shows npm test passed, git push waiting for approval, and cat .env blocked.">
+    <div class="signal-bar" aria-hidden="true"></div>
+
+    <div class="content">
+      <section class="left">
+        <div>
+          <div class="top-meta">
+            <!-- Independent open-source Safety Shield mark (not Anthropic/Claude logo) -->
+            <svg class="shield-mark" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2L4 5.5v5.8c0 5.1 3.4 9.7 8 10.7 4.6-1 8-5.6 8-10.7V5.5L12 2z" fill="#d7ff35"/>
+              <polyline points="8.5 12.2 10.9 14.6 15.8 9.6" fill="none" stroke="#111111" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span class="open-source-chip">Open Source</span>
+          </div>
+
+          <div class="headline-group">
+            <h1 class="headline">
+              <span>Claude</span>
+              <span class="headline-row">
+                <span>Optimizer</span><span class="cursor-block" aria-hidden="true"></span>
+              </span>
+            </h1>
+          </div>
+
+          <p class="pitch">
+            <span class="lime-chip">One command</span> teaches Claude Code how your project is built, and <span class="lime-chip">puts a gate</span> in front of anything that could do damage.
+          </p>
+        </div>
+
+        <div class="meta-strip">
+          <span class="meta-item"><span class="meta-dot"></span>19 stacks</span>
+          <span class="meta-item"><span class="meta-dot"></span>MIT license</span>
+          <span class="meta-item"><span class="meta-dot"></span>Mac, Linux, WSL</span>
+        </div>
+      </section>
+
+      <section class="right">
+        <div class="plate-wrap">
+          <div class="plate">
+            <div class="terminal">
+              <div class="terminal-bar">
+                <div class="terminal-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </div>
+                <div class="terminal-title">Safety Gate — ~/project</div>
+                <div class="terminal-status">ACTIVE</div>
+              </div>
+
+              <div class="terminal-body">
+                <div class="log-header">
+                  <span><span class="log-header-badge">Safety Log</span></span>
+                  <span>3 commands checked</span>
+                </div>
+
+                <div class="log-rows">
+                  <div class="log-row is-safe">
+                    <div class="log-top">
+                      <div class="log-cmd-wrap">
+                        <span class="log-num">01</span>
+                        <span class="log-cmd">npm test</span>
+                      </div>
+                      <span class="log-state state-safe">Passed</span>
+                    </div>
+                    <div class="log-desc">Goes straight through without interruption.</div>
+                  </div>
+
+                  <div class="log-row is-warn">
+                    <div class="log-top">
+                      <div class="log-cmd-wrap">
+                        <span class="log-num">02</span>
+                        <span class="log-cmd">git push</span>
+                      </div>
+                      <span class="log-state state-warn">Waiting</span>
+                    </div>
+                    <div class="log-desc">Waits at the gate until you say yes.</div>
+                  </div>
+
+                  <div class="log-row is-blocked">
+                    <div class="log-top">
+                      <div class="log-cmd-wrap">
+                        <span class="log-num">03</span>
+                        <span class="log-cmd">cat .env</span>
+                      </div>
+                      <span class="log-state state-blocked">Blocked</span>
+                    </div>
+                    <div class="log-desc">Stopped immediately so secrets stay unread.</div>
+                  </div>
+                </div>
+
+                <div class="terminal-footer">
+                  <span>SETUP: <strong>ai-config --project=.</strong></span>
+                  <span>GATE: <strong>on</strong></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="plate-lip" aria-hidden="true"></div>
+        </div>
+      </section>
+    </div>
+  </main>
 </body>
 </html>
