@@ -26,10 +26,6 @@ case "$key" in
 esac
 
 STATE_DIR="$HOME/.cache/ai-devcontainer"
-OLD_STATE="$HOME/.cache/org-devcontainer"
-if [ ! -e "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] && [ -d "$OLD_STATE" ] && [ ! -L "$OLD_STATE" ]; then
-  ln -s "$OLD_STATE" "$STATE_DIR"
-fi
 DIR="$STATE_DIR/egress"
 OUT="$DIR/projects/$key"
 CONF="$workspace/.devcontainer/token-hosts.conf"

@@ -77,7 +77,7 @@ run.
 | `design-skills = true` | `--design-skills` (`false` turns them off) |
 | `sandbox = devcontainer` | `--devcontainer` |
 | `ci-checks = false` | For a project with no automated tests online: `--doctor` stops warning about missing checks |
-| `profile = org` | Use this [profile](profiles.md) for this project |
+| `profile = work` | Use this [profile](profiles.md) for this project |
 | `philter = acme` | Use this [Philter](philter.md) policy. ai-config writes the name into a `.philter` file; commit that too |
 
 `true`, `yes`, `on` and `1` all mean yes. `false`, `no`, `off` and `0` all mean no.

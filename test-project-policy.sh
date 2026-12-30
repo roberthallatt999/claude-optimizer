@@ -60,7 +60,7 @@ make_craft() {
   echo "$d"
 }
 
-# Everything ai-config normally writes is gitignored, so this is what a teammate — or Robert on
+# Everything ai-config normally writes is gitignored, so this is what a teammate — or the developer on
 # a new machine — actually starts from.
 simulate_fresh_clone() { rm -rf "$1/.claude" "$1/CLAUDE.md" "$1/MEMORY.md" "$1/AGENTS.md" "$1/.okf"; }
 

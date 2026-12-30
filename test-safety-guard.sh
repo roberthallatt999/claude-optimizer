@@ -555,7 +555,7 @@ echo -e "\n${CYAN}Tracked EE config: stage/commit allowed, content still blocked
 P='system/user/config/config.php'
 bash_expect none "git add $P"
 bash_expect none "git add -- $P .okf/log.md"
-bash_expect none "git -C /x/site-a add $P && git commit -q -m \"chore(ee): update config\""
+bash_expect none "git -C /x/site add $P && git commit -q -m \"chore(ee): update config\""
 bash_expect none "git status --short -- $P"
 bash_expect none "git restore --staged $P"
 bash_expect none "git rm --cached $P"
@@ -573,11 +573,11 @@ bash_expect none '.admin-scripts/ee-migrate.sh local test 2026_10_05_090000_fix'
 bash_expect none '.admin-scripts/ee-migrate.sh staging status'
 bash_expect none '.admin-scripts/ee-migrate.sh prod rehearse'
 bash_expect none 'bash .admin-scripts/ee-migrate.sh staging apply --expect=2026_10_05_090000_fix'
-bash_expect none 'cd /Users/x/org && .admin-scripts/ee-migrate.sh staging apply --expect=a,b'
+bash_expect none 'cd /Users/x/site && .admin-scripts/ee-migrate.sh staging apply --expect=a,b'
 bash_expect ask  '.admin-scripts/ee-migrate.sh prod apply --expect=2026_10_05_090000_fix'
 bash_expect ask  'bash .admin-scripts/ee-migrate.sh prod apply --expect=a'
 bash_expect ask  'bash -c ".admin-scripts/ee-migrate.sh staging apply --expect=a"'
-bash_expect ask  '/Users/x/org/.admin-scripts/ee-migrate.sh staging apply --expect=a'
+bash_expect ask  '/Users/x/site/.admin-scripts/ee-migrate.sh staging apply --expect=a'
 bash_expect ask  '.admin-scripts/ee-migrate.sh staging apply --expect=a; echo done'
 bash_expect ask  '.admin-scripts/ee-migrate.sh staging apply --expect=a | tee log'
 bash_expect ask  '.admin-scripts/ee-migrate.sh staging apply --expect=$(ls)'

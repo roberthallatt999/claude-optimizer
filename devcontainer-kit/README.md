@@ -1,7 +1,7 @@
 # devcontainer-kit
 
 Gives a project an optional, sandboxed VS Code dev container for Claude Code (ai-devcontainer 2.x;
-`org-devcontainer` before 2.0). Run it on the Mac, never inside a container. The usual way in is
+renamed in 2.0). Run it on the Mac, never inside a container. The usual way in is
 ai-config, which deploys the project's Claude config first:
 
 ```bash
@@ -69,7 +69,7 @@ settings and the integration format: [docs/guides/sandbox.md](../docs/guides/san
 
 ## 2.0.0
 
-- Renamed `ai-devcontainer`; `org-devcontainer.py` is a one-release wrapper.
+- Renamed `ai-devcontainer`.
 - Organization domains, site hosts and services (Plausible, Cloudflare, Mailtrap, Mailchimp,
   Mandrill, Moneris, Airtable, Flowbite, CleanShot, Playwright) became integrations and profile
   settings. Playwright and wrangler are in the image only when their integration is on.
@@ -80,11 +80,10 @@ settings and the integration format: [docs/guides/sandbox.md](../docs/guides/san
   blocking doesn't. Both land in `.devcontainer/domains.conf`, which is never regenerated; the proxy
   and firewall read it, and a block beats every allow.
 - The relay runs for every project (domain requests), not only DDEV ones; ddev commands are refused
-  for a project without DDEV. Protocol `AIRELAY1` (`CPSRELAY1` still accepted).
+  for a project without DDEV. Protocol `AIRELAY1`.
 - `--update` (what `ai-config --refresh` uses) keeps edited files and stages new versions in
   `.claude/ai-config/pending/.devcontainer/`; `.ai-devcontainer.manifest` records what it wrote.
-- State moved to `~/.cache/ai-devcontainer/`; on a Mac with `~/.cache/org-devcontainer`, the new path
-  is a link to the old, so 1.x containers keep working.
+- State moved to `~/.cache/ai-devcontainer/`.
 
 What it decides per project:
 
@@ -158,7 +157,7 @@ and nothing else on the Mac. The token picks the project; a request can't name a
 | `snapshot` | create, `--name NAME`, `--list`; `restore NAME\|--latest` asks first |
 | `import-db --file=…` | File must resolve (symlinks followed) inside the project; asks first |
 | `export-db --file=….sql[.gz]` | New file only, inside the project, not in a dot folder |
-| `ee-migrate <staging\|prod> status\|rehearse\|apply --expect=…` (1.13.0) | Runs the approved copy of `.admin-scripts/ee-migrate.sh` on the Mac with Robert's SSH; `rehearse` and `apply` ask first (no extra DDEV snapshot: rehearse takes and restores its own); one run per project at a time |
+| `ee-migrate <staging\|prod> status\|rehearse\|apply --expect=…` (1.13.0) | Runs the approved copy of `.admin-scripts/ee-migrate.sh` on the Mac with the developer's SSH; `rehearse` and `apply` ask first (no extra DDEV snapshot: rehearse takes and restores its own); one run per project at a time |
 
 "Asks first" is a macOS Allow/Deny dialog (Deny after 120 s), then an automatic
 `relay-before-<verb>-<time>` snapshot before the command runs. Refused for good: `exec` and `ssh` (the web
@@ -197,7 +196,7 @@ refused: `sync.sh dev` pushes local data to staging, which stays a Mac-terminal 
 (`FUNCTIONS=…` then `. $FUNCTIONS/x.sh`) by SHA-256 and keeps a copy for the next diff. A run is refused
 when one changed, is a symlink, or sits inside the project or a folder in `mounts.conf`, because the
 container could edit it there. A source line the relay can't resolve to a fixed path blocks the approval.
-The scripts get `AI_DEVCONTAINER_VIA_RELAY=1` and `org_VIA_RELAY=1`; `BASH_ENV`, `ENV` and
+The scripts get `AI_DEVCONTAINER_VIA_RELAY=1`; `BASH_ENV`, `ENV` and
 `EE_UPGRADE_ASSUME_YES` are removed. Symlinks are refused in `.admin-scripts/`, `public/`,
 `public/uploads` and `public/images`, which sync writes into. The guard lets only the plain forms through,
 so Claude can start these. The guardrails in `CLAUDE.md` count an Allow click as the developer's

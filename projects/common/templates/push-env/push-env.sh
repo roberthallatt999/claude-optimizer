@@ -16,7 +16,7 @@
 # (newest only); both get ENV_FILE_MODE. An import refuses any name Infisical already has, so it
 # never overwrites a value edited there, and verifies the result.
 #
-# Installed and updated by ai-config-repo/push-env-install.sh, which keeps the site config
+# Installed and updated by ai-config's push-env-install.sh, which keeps the site config
 # block. Edit only that block. The Infisical project ID comes from the repo's .infisical.yaml.
 
 # shellcheck disable=SC2034  # read by push-env-install.sh

@@ -40,12 +40,12 @@ approve() { mkdir -p "$(dirname "$APPROVED")" && cp "$site/.admin-scripts/ee-mig
 
 start_relay() { # start_relay <allow|deny>
   [ -n "$relay_pid" ] && kill "$relay_pid" 2>/dev/null && wait "$relay_pid" 2>/dev/null
-  EE_MIGRATE_FUNCTIONS=/should/be/removed org_DDEV_RELAY_PORT=$PORT org_DDEV_RELAY_ASSUME="$1" \
+  EE_MIGRATE_FUNCTIONS=/should/be/removed AI_DEVCONTAINER_RELAY_PORT=$PORT AI_DEVCONTAINER_RELAY_ASSUME="$1" \
     AI_DEVCONTAINER_RELAY_DDEV="$work/bin/ddev" BASH_ENV=/should/be/removed EE_UPGRADE_ASSUME_YES=1 \
     perl "$RELAY" --serve >>"$work/relay.out" 2>&1 &
   relay_pid=$!
   for _ in $(seq 1 50); do
-    org_DDEV_RELAY_PORT=$PORT perl "$RELAY" --ping >/dev/null 2>&1 && return 0
+    AI_DEVCONTAINER_RELAY_PORT=$PORT perl "$RELAY" --ping >/dev/null 2>&1 && return 0
     sleep 0.1
   done
   echo "relay did not start"; cat "$work/relay.out"; exit 1
@@ -56,7 +56,7 @@ req() {
   local line
   OUT="" RC=99
   exec 3<>"/dev/tcp/127.0.0.1/$PORT" || return
-  { printf 'CPSRELAY1\n%s\n%s\n%s\n' "$TOKEN" /workspace "$#"; printf '%s\n' "$@"; } >&3
+  { printf 'AIRELAY1\n%s\n%s\n%s\n' "$TOKEN" /workspace "$#"; printf '%s\n' "$@"; } >&3
   while IFS= read -r line <&3; do
     if [[ "$line" == $'\x1e'EXIT\ * ]]; then RC=${line#$'\x1e'EXIT }; break; fi
     OUT+="$line"$'\n'
@@ -140,7 +140,7 @@ $staging
 FUNCTIONS=$mac
 . \$FUNCTIONS/functions.sh
 echo "SCRIPT:$1 ARGS:\$*"
-echo "VIA:\${org_VIA_RELAY:-} BASHENV:\${BASH_ENV:-unset} YES:\${EE_UPGRADE_ASSUME_YES:-unset}"
+echo "VIA:\${AI_DEVCONTAINER_VIA_RELAY:-} BASHENV:\${BASH_ENV:-unset} YES:\${EE_UPGRADE_ASSUME_YES:-unset}"
 EOS
 }
 write_site_script upgrade

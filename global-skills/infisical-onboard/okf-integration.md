@@ -21,7 +21,7 @@ Infisical holds the values the site reads from `<LOCAL_ENV_FILE>`. It runs on th
 `prod`. GitHub deploy secrets are in `prod` → `/github-actions`.
 
 The server file `<PROD_ENV_FILE>`< and `<STAGING_ENV_FILE>`> is written from the Mac with
-`.admin-scripts/push-env.sh` (gitignored; installed by ai-config-repo `push-env-install.sh`):[^script]
+`.admin-scripts/push-env.sh` (gitignored; installed by ai-config `push-env-install.sh`):[^script]
 
 - `./push-env.sh` compares every target and GitHub with Infisical by name, and reports file modes;
 - `./push-env.sh local|staging|prod` writes one (servers ask first; production needs `prod` typed);

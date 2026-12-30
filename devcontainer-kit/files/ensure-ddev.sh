@@ -18,14 +18,10 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 STATE_DIR="$HOME/.cache/ai-devcontainer"
-# Kit 1.x kept this state in ~/.cache/org-devcontainer; link to it so 1.x containers keep working.
-if [ ! -e "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] && [ -d "$HOME/.cache/org-devcontainer" ]; then
-  ln -s "$HOME/.cache/org-devcontainer" "$STATE_DIR"
-fi
 # How long a fresh build may take before the container first appears.
-APPEAR_TIMEOUT=${AI_DEVCONTAINER_APPEAR_TIMEOUT:-${org_DDEV_APPEAR_TIMEOUT:-1800}}
+APPEAR_TIMEOUT=${AI_DEVCONTAINER_APPEAR_TIMEOUT:-1800}
 # A rebuild stops the container and creates a new one; don't mistake that gap for a close.
-CLOSE_GRACE=${AI_DEVCONTAINER_CLOSE_GRACE:-${org_DDEV_CLOSE_GRACE:-90}}
+CLOSE_GRACE=${AI_DEVCONTAINER_CLOSE_GRACE:-90}
 
 is_running() {
   docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null | grep -q true

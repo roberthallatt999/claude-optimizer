@@ -98,7 +98,7 @@ ai-config profile, so the same skill serves work, volunteer and side projects.
    are not installed by default. Offer them once when building the web version. Install them
    only in that page's folder and only on the user's yes, never globally.
 7. **Language.** Write in the language of the source material. English prose uses ⟨spelling⟩
-   spelling (Canadian: colour, centre, example).
+   spelling (Canadian: colour, centre, cheque).
 8. **The organization's brand, not Claude's look,** when the profile sets `brand_primary`.
    This replaces upstream rule 6 ("Look like Claude") and the style kit's colours and fonts;
    the kit's sizes, spacing and layout rules still apply.

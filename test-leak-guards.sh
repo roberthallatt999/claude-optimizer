@@ -40,7 +40,7 @@ P=$(tmp_dir)
 git -C "$P" init -q
 mkdir -p "$P/app" "$P/storage/logs" "$P/config" "$P/.claude/hooks"
 printf 'DB_%s=%s\n' PASSWORD 'Tr0ub4dor-real-pass-99' > "$P/.env"
-printf '[2026-11-11] mysql://org:%s@db.internal/live failed\n' 'S3cretPassw0rd42' > "$P/storage/logs/laravel.log"
+printf '[2026-11-11] mysql://app:%s@db.internal/live failed\n' 'S3cretPassw0rd42' > "$P/storage/logs/laravel.log"
 printf "<?php return ['%s' => '%s'];\n" password 'hunter2-longer-secret-77' > "$P/config/database.php"
 printf 'INSERT INTO members VALUES (1,"Jane Doe","jane@example.org");\n' > "$P/backup-2026.sql"
 printf 'function hello() { return 1; }\n// TODO later\n' > "$P/app/clean.php"
@@ -110,7 +110,7 @@ check "op document get --out-file: still the developer's" deny "$(bash_d 'op doc
 check "op document get --out-file /dev/stdout"          deny  "$(bash_d 'op document get "server key" --out-file /dev/stdout')"
 check "op signin --raw (prints a session token)"        deny  "$(bash_d 'op signin --raw')"
 check "op run injecting into a dev server"              allow "$(bash_d 'op run --env-file=.env.tpl -- npm run dev')"
-check "op item list (names only)"                       allow "$(bash_d 'op item list --vault studio')"
+check "op item list (names only)"                       allow "$(bash_d 'op item list --vault Work')"
 gt="gh auth ""token"
 check "commit message naming the command (heredoc)"     allow "$(bash_d "git commit -q -F - <<'EOF'
 fix: deny commands that print a secret (${gt}, op read)

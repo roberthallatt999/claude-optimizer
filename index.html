@@ -3,8 +3,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Config - Documentation</title>
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <title>Claude Optimizer documentation</title>
+    <meta name="description" content="Set Claude Code up for your project with one command: your framework's rules, a guard that keeps secrets unread, and a yes from you before anything risky.">
+    <link rel="canonical" href="https://roberthallatt999.github.io/claude-optimizer/">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Claude Optimizer">
+    <meta property="og:description" content="One command teaches Claude Code how your project is built, and puts a gate in front of anything that could do damage.">
+    <meta property="og:url" content="https://roberthallatt999.github.io/claude-optimizer/">
+    <meta property="og:image" content="https://roberthallatt999.github.io/claude-optimizer/assets/social-preview.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <!-- Pinned, with its hash: a changed file on the CDN won't run. -->
+    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous"></script>
     <style>
         :root {
             --bg: #0d1117;
@@ -214,8 +223,8 @@
             border-bottom: 1px solid var(--border);
         }
 
-        .logo span {
-            color: var(--link);
+        #markdown-content img {
+            max-width: 100%;
         }
 
         .back-to-nav {
@@ -259,7 +268,7 @@
 <body>
     <div class="container">
         <nav class="sidebar">
-            <div class="logo">AI <span>Config</span></div>
+            <div class="logo">Claude Optimizer</div>
 
             <h2>Start here</h2>
             <a href="#" data-file="README.md" class="active">Home</a>
@@ -298,6 +307,8 @@
             <h2>Working on ai-config</h2>
             <a href="#" data-file="docs/development/contributing.md">Contributing</a>
             <a href="#" data-file="docs/development/project-status.md">Project status</a>
+            <a href="#" data-file="docs/development/changelog.md">Changelog</a>
+            <a href="https://github.com/roberthallatt999/claude-optimizer">GitHub</a>
         </nav>
 
         <main class="content">
@@ -371,7 +382,12 @@
             return dirParts.length > 0 ? `${dirParts.join('/')}/${remaining}` : remaining;
         }
 
+        let loaded = '';
+
         async function loadMarkdown(file, section = '') {
+            if (!/^[A-Za-z0-9_][A-Za-z0-9_./-]*\.md$/.test(file) || file.includes('//')) {
+                file = 'README.md';
+            }
             try {
                 const response = await fetch(file);
                 if (!response.ok) {
@@ -414,7 +430,8 @@
 
                 addCopyButtons(content);
 
-                // Update URL hash
+                // Update URL hash (loaded marks it as ours, so the hashchange below doesn't reload it)
+                loaded = file;
                 window.location.hash = file;
 
                 // Jump to the linked section, or the top of the page
@@ -464,9 +481,12 @@
 
                 // Links to another page, with or without a #section
                 const [path, section = ''] = href.split('#');
+                e.preventDefault();
                 if (path.endsWith('.md')) {
-                    e.preventDefault();
                     loadMarkdown(resolveLink(path), section);
+                } else {
+                    // A file or folder that isn't a page (LICENSE, a script): show it on GitHub.
+                    window.location.href = `https://github.com/roberthallatt999/claude-optimizer/blob/main/${resolveLink(path)}`;
                 }
             }
         });
@@ -474,6 +494,12 @@
         // Load initial page from hash or default to README
         const initialFile = window.location.hash.slice(1) || 'README.md';
         loadMarkdown(initialFile);
+
+        // Back, forward, and an address typed by hand
+        window.addEventListener('hashchange', () => {
+            const file = window.location.hash.slice(1) || 'README.md';
+            if (file !== loaded) loadMarkdown(file);
+        });
 
     </script>
 </body>

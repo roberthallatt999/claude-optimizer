@@ -22,17 +22,17 @@ expect() {
   if [[ "$out" == "$want " ]]; then ok "$name"; else ko "$name: got [$out] want [$want]"; fi
 }
 
-DB=admin_org expect 'default database from DDEV_DB_NAME' \
-  '-h db -u db -pdb --database=admin_org -N -e SELECT 1' mysql -N -e 'SELECT 1'
+DB=admin_site expect 'default database from DDEV_DB_NAME' \
+  '-h db -u db -pdb --database=admin_site -N -e SELECT 1' mysql -N -e 'SELECT 1'
 DB='' expect 'no DDEV_DB_NAME falls back to db' \
   '-h db -u db -pdb --database=db' mysql
 # ee-migrate.sh form: the database as the first argument must reach mariadb as its only positional.
-DB=admin_org expect 'named database stays a single positional' \
-  '-h db -u db -pdb --database=admin_org admin_org -N -e SELECT 1' mysql admin_org -N -e 'SELECT 1'
-DB=admin_org expect 'mariadb alias' '-h db -u db -pdb --database=admin_org' mariadb
-DB=admin_org expect '--project=NAME targets that project, default db' \
-  '-h ddev-site-a-db -u db -pdb --database=db admin_site-a -e SELECT 1' mysql --project=site-a admin_site-a -e 'SELECT 1'
-DB=admin_org expect '--project NAME (two words)' \
+DB=admin_site expect 'named database stays a single positional' \
+  '-h db -u db -pdb --database=admin_site admin_site -N -e SELECT 1' mysql admin_site -N -e 'SELECT 1'
+DB=admin_site expect 'mariadb alias' '-h db -u db -pdb --database=admin_site' mariadb
+DB=admin_site expect '--project=NAME targets that project, default db' \
+  '-h ddev-demo-db -u db -pdb --database=db admin_demo -e SELECT 1' mysql --project=demo admin_demo -e 'SELECT 1'
+DB=admin_site expect '--project NAME (two words)' \
   '-h ddev-members-db -u db -pdb --database=db cpsca_6' mysql --project members cpsca_6
 
 DB='' shim mysql '--project=../x'

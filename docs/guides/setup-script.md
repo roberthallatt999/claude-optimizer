@@ -75,7 +75,7 @@ The safety rules are always on. These options add to them.
 
 Every run, and `--doctor`, estimates what the project loads into every request: `CLAUDE.md`
 and its `@imports`, rules without `paths:`, and each skill, agent and command's name and
-description. It warns over 10,000 tokens (org sites run 7,000–9,000); change the limit with
+description. It warns over 10,000 tokens (most projects run 7,000–9,000); change the limit with
 `token-budget = N` in `ai-config.conf`. It also warns if `ENABLE_TOOL_SEARCH=false` makes every
 MCP tool load on every request.
 

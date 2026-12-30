@@ -1,7 +1,7 @@
 ---
 name: infisical-onboard
 description: >-
-  Move a org site's secrets into the Mac's Infisical and manage them with
+  Move a site's secrets into the Mac's Infisical and manage them with
   .admin-scripts/push-env.sh: preflight, install the script, import the local, staging and
   production env files, put the GitHub deploy secrets in Infisical, ship, tighten the server
   file's mode. Use when the developer asks to move a site or app to Infisical, onboard a repo to
@@ -11,10 +11,9 @@ description: >-
 
 # Onboard a site to Infisical with push-env.sh
 
-Spec: ai-config-repo `docs/superpowers/specs/2026-12-18-push-env-fleet-design.md`.
 Progress lives in the site's own repo: after every step, add a line to its `.okf/log.md`
 (`infisical-onboard: step <N> done`, plus anything odd found on the server). To resume, read the
-last such line. Nothing about one site goes in ai-config-repo.
+last such line. Nothing about one site goes in the ai-config repo.
 
 ## Rules
 
@@ -25,7 +24,7 @@ last such line. Nothing about one site goes in ai-config-repo.
   messages that need it, no `for` loops in ssh commands, `git rev-parse` instead of a `.git` path.
   It also blocks the server file's full path (even for `stat`), the old YAML file's name and
   `manage.secrets` patterns: match README lines by their text, and let `push-env.sh` report modes.
-- Pushing `main` deploys. Ship only with the developer's yes, through `org-ship.sh`.
+- Pushing `main` deploys. Ship only with the developer's yes.
 
 ## Steps
 

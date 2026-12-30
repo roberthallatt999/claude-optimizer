@@ -109,7 +109,7 @@ expect none "ssh h 'systemctl status nginx'"
 expect none "ssh h 'find /var/www -name \"*.php\" -mtime -1'"
 expect none "ssh -p 2222 -i ~/.ssh/key deploy@host 'ls'"
 expect none "ssh -V"
-# The Plesk pattern from the member-site rules: variables hold the path and the wp binary.
+# The Plesk pattern from the site's own rules: variables hold the path and the wp binary.
 expect none "ssh webhost-members-stage 'S=$STG/current; W=\"/opt/plesk/php/8.3/bin/php /usr/local/bin/wp --path=\$S/web/wp\"; \$W db query \"SELECT DATABASE();\" --skip-column-names'"
 expect none "ssh webhost-members-prod 'bash -s' <<'EOS'
 cd $PROD/current
@@ -201,10 +201,10 @@ echo -e "${CYAN}--- Secrets named in a remote command are still caught ---${NC}"
 expect deny "ssh webhost-members-stage 'cat $STG/.env'"
 expect deny "ssh webhost-members-prod 'cat ~/.my.cnf'"
 # Per-site MySQL credential files on the server (~/.mysql-<site>-prod.cnf).
-expect deny "ssh webhost-org 'cat ~/.mysql-org-prod.cnf'"
-expect deny "ssh webhost-org 'grep pass ~/.mysql-org-staging.cnf'"
-expect none "ssh webhost-org 'mysql --defaults-extra-file=~/.mysql-org-prod.cnf -e \"SELECT COUNT(*) FROM exp_channel_titles\"'"
-expect deny "ssh webhost-org 'mysql --defaults-extra-file=~/.mysql-org-prod.cnf -e \"SELECT 1\"; cat ~/.mysql-org-prod.cnf'"
+expect deny "ssh webhost-site 'cat ~/.mysql-site-prod.cnf'"
+expect deny "ssh webhost-site 'grep pass ~/.mysql-site-staging.cnf'"
+expect none "ssh webhost-site 'mysql --defaults-extra-file=~/.mysql-site-prod.cnf -e \"SELECT COUNT(*) FROM exp_channel_titles\"'"
+expect deny "ssh webhost-site 'mysql --defaults-extra-file=~/.mysql-site-prod.cnf -e \"SELECT 1\"; cat ~/.mysql-site-prod.cnf'"
 # -i <key> uses a key; naming the same key anywhere else in the command is still a read.
 expect deny "ssh -i ~/.ssh/id_rsa host 'cat ~/.ssh/id_rsa'"
 expect deny "scp -i ~/.ssh/deploy ~/.ssh/id_rsa host:/tmp/"

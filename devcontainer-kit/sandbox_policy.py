@@ -241,11 +241,12 @@ def derived_settings(profile: str, values: dict) -> dict:
     """Names that follow from the profile, so one profile's tokens and volumes never mix with
     another's. With no profile: generic names."""
     cf = values.get("cloudflare") or profile
-    if cf and cf != "org" and NAME_RE.match(cf):
+    if cf and NAME_RE.match(cf):
         cf_dir, cf_key = f"~/.config/ai-config-cloudflare/{cf}", f"cloudflare-api-{cf}"
     else:
-        # cloudflare.sh keeps the org profile (and no profile) on its original locations.
-        cf_dir, cf_key = "~/.config/org-cloudflare", "cloudflare-api"
+        cf_dir, cf_key = "~/.config/ai-config-cloudflare/default", "cloudflare-api"
+    cf_dir = values.get("cloudflare_dir") or cf_dir
+    cf_key = values.get("cloudflare_keychain") or cf_key
     prefix = profile or "ai"
     return {
         "profile": profile,

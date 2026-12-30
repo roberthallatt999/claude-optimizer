@@ -8,7 +8,7 @@ model: sonnet
 
 Read `CLAUDE.md` first. Work out the source and target schemas from code, config and the CMS's own
 export or API, and check both CMS versions before relying on any import or export API. For
-changes inside one ExpressionEngine site, use its migrations (`ee-migration-author`) instead.
+changes inside one ExpressionEngine site, write an ExpressionEngine migration instead.
 
 Build the migration as a repeatable script run against a local copy, never against a live
 database. Use each CMS's own import path (its API, CLI or importer) over raw inserts. Map every

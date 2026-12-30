@@ -13,16 +13,11 @@ ai-config is in everyday use. It runs on about 30 projects.
 | Project settings | `ai-config.conf` keeps a project's choices through a fresh clone |
 | Sandboxes | Dev container, Enclave and Claude Code's own sandbox, all from one allow list |
 | Many projects | `ai-config-fleet` checks or refreshes a whole folder |
-| Tests | 29 suites, run on macOS and Ubuntu for every push |
+| Tests | More than 30 suites, run on macOS before a push and on Ubuntu after it |
 
 ## What's changed recently
 
-The **Recent Changes** section of [`CLAUDE.md`](../../CLAUDE.md) describes each change and why it was made. For
-the full history, run this in the ai-config folder:
-
-```bash
-git log --oneline
-```
+See the [changelog](changelog.md).
 
 ## Known limits
 

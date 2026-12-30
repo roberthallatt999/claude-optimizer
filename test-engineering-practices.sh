@@ -185,10 +185,11 @@ jobs:
     uses: example-org/deployment-workflows/.github/workflows/base-deploy.yml@main
     with:
       environment: production
+      dependency_audit: warn
 YML
 out=$(doctor "$p")
-assert_false "shared base-deploy.yml counts as running both audits" contains "$out" "CI doesn't run"
-printf "      dependency_audit: 'off'\n" >> "$p/.github/workflows/deploy-production.yml"
+assert_false "a shared workflow with dependency_audit counts as running both audits" contains "$out" "CI doesn't run"
+sed 's/dependency_audit: warn/dependency_audit: off/' "$p/.github/workflows/deploy-production.yml" > "$p/wf" && mv "$p/wf" "$p/.github/workflows/deploy-production.yml"
 out=$(doctor "$p")
 assert_true "dependency_audit: off brings the warning back" contains "$out" "composer-audit, npm-audit"
 

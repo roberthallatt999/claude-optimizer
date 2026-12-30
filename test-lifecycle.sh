@@ -156,7 +156,7 @@ assert_true "--doctor reports the shared policy" contains "$out" "Shared safety 
 echo -e "\n${CYAN}=== tracked agent config stays tracked ===${NC}\n"
 # ============================================================================
 
-# A project that commits CLAUDE.md, .okf/ and .claude/ subfolders (the org policy). A refresh
+# A project that commits CLAUDE.md, .okf/ and .claude/ subfolders (some teams do). A refresh
 # must not append ignore lines that hide those files from the next `git add`.
 p=$(make_nuxt)
 git -C "$p" init -q
@@ -241,37 +241,6 @@ assert_false "present, current stack import not reported" contains "$out" "stack
 echo "stale" >> "$home/.claude/stacks/expressionengine.md"
 out=$(HOME="$home" "$SETUP_SCRIPT" --project="$ee" --doctor 2>&1)
 assert_true "stale stack import reported" contains "$out" "is out of date with claude-optimizer/stacks"
-
-# EE migration tooling drift
-ee=$(make_ee)
-run "$ee" --force --no-superpowers >/dev/null
-mkdir -p "$ee/system/user/addons/org_tools" "$ee/.admin-scripts"
-echo "<?php return ['version' => '0.0.1'];" > "$ee/system/user/addons/org_tools/addon.setup.php"
-printf '#!/usr/bin/env bash\nEE_MIGRATE_VERSION="0.0.1"\n' > "$ee/.admin-scripts/ee-migrate.sh"
-out=$("$SETUP_SCRIPT" --project="$ee" --doctor 2>&1)
-assert_true "stale org_tools reported" contains "$out" "org_tools 0.0.1 is older than the template"
-assert_true "stale runner reported" contains "$out" "ee-migrate.sh 0.0.1 is older than the template"
-cp "$SCRIPT_DIR/projects/expressionengine/templates/org_tools/addon.setup.php" "$ee/system/user/addons/org_tools/addon.setup.php"
-cp "$SCRIPT_DIR/projects/expressionengine/templates/ee-migrate/ee-migrate.sh" "$ee/.admin-scripts/ee-migrate.sh"
-out=$("$SETUP_SCRIPT" --project="$ee" --doctor 2>&1)
-assert_false "current org_tools not reported" contains "$out" "older than the template"
-assert_false "ee-migrate skill not deployed before the tooling was installed" test -f "$ee/.claude/skills/ee-migrate/SKILL.md"
-run "$ee" --force --no-superpowers >/dev/null
-assert_true "ee-migrate skill deployed once the tooling is installed" test -f "$ee/.claude/skills/ee-migrate/SKILL.md"
-
-# EE-based stacks without their own skills/ dir still get the shared ee-migrate tooling
-for st in coilpack ee-nextjs; do
-  cp_dir=$(make_ee)
-  run "$cp_dir" --force --no-superpowers --stack="$st" >/dev/null
-  assert_false "$st deploy without the tooling: no ee-migrate skill" test -f "$cp_dir/.claude/skills/ee-migrate/SKILL.md"
-  mkdir -p "$cp_dir/system/user/addons/org_tools"
-  cp "$SCRIPT_DIR/projects/expressionengine/templates/org_tools/addon.setup.php" "$cp_dir/system/user/addons/org_tools/"
-  run "$cp_dir" --force --no-superpowers --stack="$st" >/dev/null
-  assert_true "$st deploy with the tooling gets the ee-migrate skill" test -f "$cp_dir/.claude/skills/ee-migrate/SKILL.md"
-  assert_true "$st deploy gets the ee-migration-author agent" test -f "$cp_dir/.claude/agents/ee-migration-author.md"
-  assert_true "$st deploy gets the runner allow rule" \
-    jq -e '.permissions.allow | index("Bash(.admin-scripts/ee-migrate.sh:*)")' "$cp_dir/.claude/settings.local.json"
-done
 
 # ee-upgrade follows the site's own .admin-scripts/upgrade.sh: deployed where it exists, added by
 # --refresh to a project deployed before it existed, and left out once removed on purpose.

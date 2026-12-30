@@ -263,7 +263,7 @@ make_repo() {
 }
 setting_in() { sed -nE "s/^$2=\"([^\"]*)\".*/\1/p" "$1/.admin-scripts/push-env.sh" | head -1; }
 
-# EE without staging (site-a-like): upgrade.sh lists a staging path, which must be ignored.
+# EE without staging: upgrade.sh lists a staging path, which must be ignored.
 ee="$work/ee"
 make_repo "$ee"
 mkdir -p "$ee/system/ee"
@@ -308,7 +308,7 @@ check "Craft prod file at base" '[[ "$(setting_in "$craft" PROD_ENV_FILE)" == /s
 check "Craft staging file at base" '[[ "$(setting_in "$craft" STAGING_ENV_FILE)" == /srv/stg.c/httpdocs/.env ]]'
 check "staging site keeps STAGE_ names" '[[ "$(setting_in "$craft" GITHUB_SECRET_NAMES)" == STAGE_DB_PASS ]]'
 
-# Laravel linking ${SHARED_DIR}/.env (statements-site style).
+# Laravel linking ${SHARED_DIR}/.env.
 lar="$work/laravel"
 make_repo "$lar"
 touch "$lar/artisan"
@@ -336,7 +336,7 @@ touch "$bare/artisan"
 rc=$?
 check "unknown base path left TODO" '[[ $rc -eq 0 && "$(setting_in "$bare" PROD_ENV_FILE)" == TODO ]]'
 
-# Pre-1.0 copy (org/site-a) with the old markers is converted, its values kept.
+# Pre-1.0 copy with the old markers is converted, its values kept.
 old="$work/old"
 make_repo "$old"
 printf '#!/bin/bash\n# ---- Site settings ----\nSITE_NAME="Old Site"\nSSH_HOST="webhost-o"\n# ---- End of site settings ----\necho old logic\n' \

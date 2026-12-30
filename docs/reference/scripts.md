@@ -35,12 +35,6 @@ cd ~/.ai-config
 | `~/.claude/skills/noslop/scripts/profile.sh` | Show which [profile](../guides/profiles.md) is active here |
 | `~/.claude/skills/noslop/scripts/cloudflare.sh` | Publish, list, prune and delete password-protected `noslop` pages |
 
-## org only
-
-| Command | What it does |
-|---|---|
-| `scripts/org-ship.sh` | Merge a finished branch into `staging` (where there is one) and `main`, and push. **Pushing those branches deploys the site.** Claude runs it only after your yes for that release. It refuses if there are uncommitted changes, unpushed commits, or unreleased work on `staging` |
-
 ## The dev container kit
 
 `ai-config --devcontainer` runs this for you. You can also run it yourself, from the ai-config folder. Replace
@@ -55,7 +49,7 @@ cd ~/.ai-config
 | `python3 devcontainer-kit/ai-devcontainer.py --project site --update` | Update files you haven't edited. Add `--yes` to accept new sites |
 | `python3 devcontainer-kit/ai-devcontainer.py --project site --json` | Facts about the project for a container review. Read-only |
 | `python3 devcontainer-kit/ai-devcontainer.py --project site --vscode-overrides` | What `.vscode/settings.json` overrides |
-| `python3 devcontainer-kit/ai-devcontainer.py --project site --profile org` | Use another profile than the active one |
+| `python3 devcontainer-kit/ai-devcontainer.py --project site --profile work` | Use another profile than the active one |
 | `python3 devcontainer-kit/ai-devcontainer.py --project site --db-name admin_site` | Name the site's database when it can't be detected |
 
 The scripts in `devcontainer-kit/files/` are copied into each `.devcontainer/` and run inside the container.

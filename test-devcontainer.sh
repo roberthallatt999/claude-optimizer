@@ -44,18 +44,12 @@ O="$work/out-plain/plain/.devcontainer"
 check "no profile: core files written" '[[ -f $O/docker-compose.yml && -f $O/allowed-domains.txt && -f $O/token-hosts.conf && -f $O/domains.conf ]]'
 check "no profile: GitHub is the only integration" '[[ $(grep -vc "^#" "$O/token-hosts.conf") -eq 1 ]] && grep -q "ai-devcontainer-github" "$O/token-hosts.conf"'
 check "no profile: no Playwright, wrangler or Plausible" '! grep -qi "playwright\|wrangler" "$O/Dockerfile" && ! grep -q plausible "$O/docker-compose.yml"'
-# Generated files only: the copied scripts keep the 1.x paths they link to, on purpose. The
-# guard is mounted from this checkout's own path, which may hold any name (on the work Mac it
-# contains "example-org"), so that path is removed before looking.
-check "no organization's names in the generated files" \
-  '! cat "$O"/{Dockerfile,docker-compose.yml,devcontainer.json,allowed-domains.txt,README.md,managed-settings.json,token-hosts.conf,mounts.conf,domains.conf} 2>/dev/null | awk -v here="$HERE" "{ while ((i = index(\$0, here)) > 0) \$0 = substr(\$0, 1, i - 1) substr(\$0, i + length(here)); print }" | grep -qi "org\|example\|examplesite"'
 check "relay token mounted for a project without DDEV" 'grep -qE "relay/tokens/plain-[0-9a-f]{8}\.token:/run/ddev-relay/token:ro" "$O/docker-compose.yml"'
 check "the project key carries a hash of its folder" 'grep -qE "ensure-relay.sh .* plain-[0-9a-f]{8}" "$O/devcontainer.json"'
 check "ai-config.conf is mounted read-only even when missing" 'grep -q "../ai-config.conf:/workspace/ai-config.conf:ro" "$O/docker-compose.yml"'
 check "ai-config.allow is mounted read-only even when missing" 'grep -q "../ai-config.allow:/workspace/ai-config.allow:ro" "$O/docker-compose.yml"'
 check "init command starts the relay without DDEV" 'grep -q "ensure-relay.sh" "$O/devcontainer.json" && ! grep -q "ensure-ddev.sh" "$O/devcontainer.json"'
 check "sandbox-domains is installed in the image" 'grep -q "/usr/local/bin/sandbox-domains" "$O/Dockerfile"'
-check "kit sources name no organization" '! grep -rqiE "org\.ca|example|statements studio" "$KIT/ai-devcontainer.py" "$KIT/sandbox_policy.py" "$KIT/integrations"'
 
 # --- a profile and project settings ------------------------------------------------------
 cat > "$AI_CONFIG_HOME/profiles/acme.conf" <<'EOF'
@@ -152,10 +146,9 @@ mkdir -p "$Y/.devcontainer" && echo '{}' > "$Y/.devcontainer/devcontainer.json"
 check "a foreign .devcontainer/ is left alone without --force" '[[ $(cat "$Y/.devcontainer/devcontainer.json") == "{}" ]] && grep -q "left alone" "$work/y.out"'
 
 # --- Mac-side scripts ---------------------------------------------------------------------
-# The 1.x state folder is linked, never moved, so running 1.x containers keep their mounts.
 # A fresh HOME: the steps above already created the new folder in the first one.
 export HOME="$work/home-mac"
-mkdir -p "$HOME/.cache/org-devcontainer/relay"
+mkdir -p "$HOME/.cache"
 H="$work/h-proj"; mkdir -p "$H/.devcontainer"
 # No relay is started here: test-ddev-relay.sh tests the relay, on its own port, and stops only
 # the PID it launched. Never sweep processes by pattern: on macOS `pkill -f PATTERN -u UID` treats
@@ -174,7 +167,6 @@ out=$(PATH="$work/long-host-bin:$PATH" AI_DEVCONTAINER_FAKE_KEYCHAIN="$work/keyc
 E="$HOME/.cache/ai-devcontainer/egress/projects/hproj"
 egress_diag=""
 [[ -f "$E/credentials.env" ]] || egress_diag="${out:-(no output)}"
-check "the new state folder links to the 1.x one" '[[ -L $HOME/.cache/ai-devcontainer && -d $HOME/.cache/org-devcontainer/egress ]]'
 check "only the listed Keychain items are copied" 'grep -q "^GITHUB_TOKEN=fake.gh.1$" "$E/credentials.env" && ! grep -q never.copied "$E/credentials.env"'
 check "missing items are named, values never printed" '[[ "$out" == *"t-pl"* && "$out" != *fake.gh.1* ]]'
 # GNU stat first: on Linux `stat -f` means filesystem status and succeeds, so it can't go first.

@@ -21,9 +21,9 @@
 # there would run on the Mac at the next start), config, add-on, delete, poweroff, push, pull.
 #
 # `ddev ee-migrate <staging|prod> <status|rehearse|apply --expect=…>` runs the project's
-# .admin-scripts/ee-migrate.sh here, with Robert's SSH, so EE migrations reach the servers
+# .admin-scripts/ee-migrate.sh here, with the developer's SSH, so EE migrations reach the servers
 # without any server credential inside the container. The container can edit that script, so
-# the relay never runs the repo's copy: it runs the copy Robert approved in a terminal
+# the relay never runs the repo's copy: it runs the copy the developer approved in a terminal
 # (--approve-ee-migrate shows the diff), and only while the repo's file is identical to it.
 # Its stamps live in the relay's state folder, out of the container's reach (a forged
 # rehearsal stamp would unlock prod apply). rehearse and apply ask first in a dialog; status doesn't.
@@ -50,7 +50,7 @@ use IO::Socket::INET;
 use POSIX qw(strftime);
 
 our $VERSION = 5;
-my $PORT = $ENV{AI_DEVCONTAINER_RELAY_PORT} || $ENV{org_DDEV_RELAY_PORT} || 20090;
+my $PORT = $ENV{AI_DEVCONTAINER_RELAY_PORT} || 20090;
 my $STATE = "$ENV{HOME}/.cache/ai-devcontainer/relay";
 my $TOKENS = "$STATE/tokens";
 my $CONTAINER_ROOT = '/workspace';
@@ -58,15 +58,13 @@ my $CONFIRM_TIMEOUT = 120;
 my $MAX_ARGS = 32;
 my $NAME = qr/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 my $APPROVED = "$STATE/approved";
-# The kit's ee-migrate.sh, for comparison when approving a project's copy. ai-devcontainer.py
-# records the checkout it ran from in $STATE/kit-root.
-my $EE_TEMPLATE = $ENV{AI_DEVCONTAINER_EE_TEMPLATE} // $ENV{org_EE_MIGRATE_TEMPLATE}
-    // (slurp("$STATE/kit-root") . "/projects/expressionengine/templates/ee-migrate/ee-migrate.sh");
+# Your own reference copy of ee-migrate.sh, if you keep one: compared when approving a project's.
+my $EE_TEMPLATE = $ENV{AI_DEVCONTAINER_EE_TEMPLATE} // "$ENV{HOME}/.config/ai-config/ee-migrate/ee-migrate.sh";
 my $DOMAIN = qr/^\.?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 # Claude Code can't run without these, so they can't be blocked.
 my %UNBLOCKABLE = map { $_ => 1 } qw(api.anthropic.com claude.ai claude.com platform.claude.com downloads.claude.ai);
 # Tests only: answer the dialog without showing it. Ignored on the real relay's port.
-my $ASSUME = ($PORT != 20090) ? ($ENV{AI_DEVCONTAINER_RELAY_ASSUME} // $ENV{org_DDEV_RELAY_ASSUME} // '') : '';
+my $ASSUME = ($PORT != 20090) ? ($ENV{AI_DEVCONTAINER_RELAY_ASSUME} // '') : '';
 # Tests only: the ddev the relay itself calls for its safety snapshot. Ignored on the real port.
 my $DDEV = ($PORT != 20090 && ($ENV{AI_DEVCONTAINER_RELAY_DDEV} // '') =~ m{^/}) ? $ENV{AI_DEVCONTAINER_RELAY_DDEV} : 'ddev';
 # Scripts the relay runs from their approved copies, all in the project's .admin-scripts/.
@@ -184,8 +182,7 @@ sub handle {
     local $SIG{ALRM} = sub { exit 0 };
     alarm 10;
     my $magic = read_line($sock) // '';
-    # AIRELAY1 from kit 2.x clients; CPSRELAY1 from 1.x containers still running.
-    exit 0 unless $magic eq 'AIRELAY1' || $magic eq 'CPSRELAY1';
+    exit 0 unless $magic eq 'AIRELAY1';
     my $first = read_line($sock) // '';
     if ($first eq 'PING') { print $sock "PONG $VERSION\n"; close $sock; exit 0; }
 
@@ -487,7 +484,7 @@ sub site_domain {
 }
 
 sub site_script_env {
-    return { AI_DEVCONTAINER_VIA_RELAY => '1', org_VIA_RELAY => '1', EE_UPGRADE_ASSUME_YES => undef,
+    return { AI_DEVCONTAINER_VIA_RELAY => '1', EE_UPGRADE_ASSUME_YES => undef,
              BASH_ENV => undef, ENV => undef };
 }
 
@@ -673,8 +670,8 @@ sub approve {
             if (-f $EE_TEMPLATE) {
                 my $tpl = slurp_raw($EE_TEMPLATE);
                 print without_site_config($tpl) eq without_site_config($now)
-                    ? "Outside its site config block it is identical to the kit template ($EE_TEMPLATE).\n"
-                    : "WARNING: outside its site config block it differs from the kit template ($EE_TEMPLATE).\n";
+                    ? "Outside its site config block it is identical to the reference copy ($EE_TEMPLATE).\n"
+                    : "WARNING: outside its site config block it differs from the reference copy ($EE_TEMPLATE).\n";
             }
             my ($config) = $now =~ /^(# >>> site config.*?^# <<< site config[^\n]*\n)/ms;
             print "Site config block:\n", ($config // "(none found)\n");

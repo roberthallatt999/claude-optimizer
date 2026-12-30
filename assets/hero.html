@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<!-- Source of assets/hero.png and assets/social-preview.png. Rebuild with assets/build.sh. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Claude Optimizer artwork</title>
+<style>
+  :root { --sign: #f7c600; --ink: #15233b; --road: #1f3352; --red: #c4122f; --white: #ffffff; --post: #8fa3b8; }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1280px; height: 560px; background: var(--sign); color: var(--ink); position: relative; overflow: hidden;
+         font-family: "DIN Alternate", "Avenir Next", sans-serif; }
+  h1 { position: absolute; left: 64px; top: 52px; font: 700 108px/1 "DIN Condensed", "DIN Alternate", sans-serif; letter-spacing: -1px; }
+  h1 { white-space: nowrap; }
+  p.lead { position: absolute; left: 676px; top: 58px; width: 540px; font-size: 29px; line-height: 1.3; }
+  .road { position: absolute; left: 0; right: 0; bottom: 0; height: 366px; background: var(--road); }
+  .lane { position: absolute; left: 0; right: 0; height: 122px; }
+  .lane + .lane { border-top: 3px dashed rgb(255 255 255 / .28); }
+  .cmd { position: absolute; top: 29px; height: 64px; padding: 0 26px; border-radius: 10px; background: var(--white); color: var(--ink);
+         font: 600 29px/64px Menlo, monospace; white-space: nowrap; }
+  .says { position: absolute; top: 40px; font-size: 32px; color: var(--white); white-space: nowrap; }
+  .says.go { color: #9fe3b4; } .says.ask { color: var(--sign); } .says.no { color: #ffb3bd; }
+  svg { position: absolute; left: 0; top: 0; }
+  body.social { height: 640px; }
+  body.social h1 { top: 88px; }
+  body.social p.lead { top: 60px; font-size: 32px; }
+</style>
+</head>
+<body>
+<h1>Claude Optimizer</h1>
+<p class="lead">One command teaches Claude Code how your project is built, and puts a gate in front of anything that could do damage.</p>
+<div class="road">
+  <div class="lane" style="top:0"><span class="cmd" style="left:930px">npm test</span><span class="says go" style="left:64px">Safe commands go through</span></div>
+  <div class="lane" style="top:122px"><span class="cmd" style="left:392px">git push</span><span class="says ask" style="left:64px">This one waits</span><span class="says ask" style="left:930px">until you say yes</span></div>
+  <div class="lane" style="top:244px"><span class="cmd" style="left:392px">cat .env</span><span class="says no" style="left:64px">This one is stopped</span><span class="says no" style="left:930px">Secrets stay unread</span></div>
+  <svg width="1280" height="366" viewBox="0 0 1280 366" aria-hidden="true">
+    <defs>
+      <pattern id="s" width="64" height="40" patternUnits="userSpaceOnUse" patternTransform="skewY(-32)">
+        <rect width="64" height="40" fill="#fff"/><rect width="64" height="20" fill="#c4122f"/>
+      </pattern>
+    </defs>
+    <!-- The first lane's arm is up; one arm is down across the other two. -->
+    <rect x="730" y="112" width="26" height="254" fill="url(#s)" stroke="#15233b" stroke-width="3"/>
+    <rect x="716" y="84" width="54" height="54" rx="8" fill="#8fa3b8" stroke="#15233b" stroke-width="3"/>
+    <circle cx="743" cy="111" r="15" fill="#c4122f" stroke="#15233b" stroke-width="3"/>
+  </svg>
+</div>
+<script>if (location.hash === '#social') document.body.className = 'social';</script>
+</body>
+</html>

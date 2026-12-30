@@ -6,7 +6,7 @@
 set -uo pipefail
 TOKEN_FILE=/run/ddev-relay/token
 HOST=host.docker.internal
-PORT=${AI_DEVCONTAINER_RELAY_PORT:-${org_DDEV_RELAY_PORT:-20090}}
+PORT=${AI_DEVCONTAINER_RELAY_PORT:-20090}
 
 if [ ! -r "$TOKEN_FILE" ]; then
   echo "ddev ${1:-}: the DDEV relay isn't set up for this container (no $TOKEN_FILE)." >&2

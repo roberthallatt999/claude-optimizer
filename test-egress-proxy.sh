@@ -2,7 +2,7 @@
 # Tests for devcontainer-kit/files/egress-proxy.sh token injection (kit 1.16.0).
 #
 # Builds the kit's proxy image and runs it on a private Docker network next to a fake upstream
-# that answers as api.github.com, github.com, uploads.github.com, plausible.org.ca,
+# that answers as api.github.com, github.com, uploads.github.com, plausible.example.org,
 # api.cloudflare.com and registry.npmjs.org, and echoes back the Authorization header it got.
 # Everything is throwaway: a test CA for the proxy, another for the fake upstream, fake tokens.
 # No real host and no real token is involved. Needs Docker; skips without it.

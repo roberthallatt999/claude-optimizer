@@ -9,8 +9,7 @@
 #
 #   ensure-relay.sh <workspace> <key>
 #
-# State: ~/.cache/ai-devcontainer/relay/. On a Mac that ran kit 1.x, ~/.cache/ai-devcontainer
-# is made a link to ~/.cache/org-devcontainer, so running 1.x containers keep their mounts.
+# State: ~/.cache/ai-devcontainer/relay/.
 # bash 3.2 compatible: macOS runs this with /bin/bash.
 set -euo pipefail
 
@@ -21,11 +20,7 @@ case "$key" in
 esac
 
 STATE_DIR="$HOME/.cache/ai-devcontainer"
-OLD_STATE="$HOME/.cache/org-devcontainer"
-if [ ! -e "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] && [ -d "$OLD_STATE" ] && [ ! -L "$OLD_STATE" ]; then
-  ln -s "$OLD_STATE" "$STATE_DIR"
-fi
-PORT=${AI_DEVCONTAINER_RELAY_PORT:-${org_DDEV_RELAY_PORT:-20090}}
+PORT=${AI_DEVCONTAINER_RELAY_PORT:-20090}
 relay_dir="$STATE_DIR/relay"
 
 relay_version() {

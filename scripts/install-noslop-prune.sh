@@ -6,7 +6,7 @@
 # Runs `cloudflare.sh prune --delete` on Mondays at 09:00 local time (or at the next wake),
 # appends the output to ~/Library/Logs/noslop-prune.log, and shows a notification when it
 # deleted something. Only pages past their expiry date on the share domain are touched.
-# Robert runs this himself: it creates a job that persists on the Mac.
+# You run this yourself: it creates a job that persists on the Mac.
 #
 # Usage:
 #   scripts/install-noslop-prune.sh            # install or update the agent, then load it
@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-LABEL="ca.org.noslop-prune"
+LABEL="com.ai-config.noslop-prune"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/noslop-prune.log"
 HELPER="$HOME/.claude/skills/noslop/scripts/cloudflare.sh"
@@ -26,7 +26,7 @@ HELPER="$HOME/.claude/skills/noslop/scripts/cloudflare.sh"
 # and notify only when a page was deleted.
 JOB='{ echo "== $(date "+%F %T")"; out=$("$0" prune --delete 2>&1); status=$?; echo "$out"; } >> "$1" 2>&1;
 n=$(printf "%s\n" "$out" | grep -c "^deleted ");
-if [ "$n" -gt 0 ]; then osascript -e "display notification \"Deleted $n expired page(s) from share.org.ca\" with title \"noslop\""; fi;
+if [ "$n" -gt 0 ]; then osascript -e "display notification \"Deleted $n expired page(s)\" with title \"noslop\""; fi;
 exit $status'
 
 # XML-escape the job for the plist. sed, not ${var//}: bash 5.2 reads & in a replacement as

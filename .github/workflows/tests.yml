@@ -35,7 +35,7 @@ jobs:
 
       - name: Lint (shellcheck -S warning)
         # Only the scripts that are warning-clean today. Not yet listed because of
-        # pre-existing warnings: install.sh, test-stack-detection.sh.
+        # pre-existing warnings: test-stack-detection.sh.
         run: >-
           shellcheck -S warning
           setup-project.sh
@@ -81,9 +81,11 @@ jobs:
           test-token-budget.sh
           test-claude-sandbox.sh
           test-ddev-shim.sh
-          test-ee-migrate-install.sh
           push-env-install.sh
           test-push-env.sh
+          test-install.sh
+          test-private-names.sh
+          install.sh
           projects/common/templates/push-env/push-env.sh
 
       - name: Run test suites

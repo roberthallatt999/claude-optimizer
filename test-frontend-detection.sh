@@ -148,7 +148,7 @@ assert_eq "styled-components" "css-tool|6.1.0|package.json" "$(lib "$out" styled
 assert_eq "TypeScript" "lang|5.3.3|package.json" "$(lib "$out" typescript)"
 
 # Python virtual environments bundle front-end files (Playwright's driver ships bootstrap.js and a
-# package.json): statements-site's .venv made CLAUDE.md claim the site uses Bootstrap.
+# package.json): a site's .venv made CLAUDE.md claim the site uses Bootstrap.
 d=$(tmp_dir)
 echo '{"devDependencies":{"tailwindcss":"4.1.0"}}' > "$d/package.json"
 pw="lib/python3.13/site-packages/playwright/driver/package"
@@ -233,7 +233,7 @@ assert_eq "installed Alpine version beats range" "js-framework|3.16.2|theme/pack
 assert_eq "no node_modules entry → range version" "build|5.1.0|theme/package.json" "$(lib "$out" vite)"
 
 # ZURB-template layout: the whole front end is a folder named build/ with its own package.json
-# (org site-a: public/build/). A build/ folder without a package.json is still skipped as output.
+# (for example public/build/). A build/ folder without a package.json is still skipped as output.
 d=$(tmp_dir)
 mkdir -p "$d/public/build/node_modules/foundation-sites" "$d/public/build/src/assets/js" \
   "$d/public/build/src/assets/scss" "$d/build/js" "$d/.claude/skills/brainstorming/scripts" "$d/.okf"
@@ -299,22 +299,22 @@ printf '# KEEP\n' | cat - "$ee/CLAUDE.md" > "$ee/c.md" && mv "$ee/c.md" "$ee/CLA
 run "$ee" --uninstall >/dev/null
 assert_eq "uninstall strips the Front-End Stack block" "0" "$(grep -c '<!-- BEGIN FRONTEND STACK' "$ee/CLAUDE.md")"
 
-# site-a-shaped EE project: Foundation workspace in public/build/, a stray .DS_Store beside the
+# A real-world-shaped EE project: Foundation workspace in public/build/, a stray .DS_Store beside the
 # template group, and DDEV's two-line database block (type, then version).
 ee=$(tmp_dir)
-mkdir -p "$ee/.ddev" "$ee/system/ee" "$ee/system/user/templates/site-a/site.group" \
+mkdir -p "$ee/.ddev" "$ee/system/ee" "$ee/system/user/templates/demo/site.group" \
   "$ee/public/build/node_modules/foundation-sites" "$ee/public/build/src/assets/scss"
 printf 'name: examplesite\ntype: php\ndocroot: public\nphp_version: "8.2"\ndatabase:\n    type: mariadb\n    version: "10.6"\n' > "$ee/.ddev/config.yaml"
 touch "$ee/system/user/templates/.DS_Store"
 echo '{"devDependencies":{"foundation-sites":"^6.6.0","jquery":"^3.5.1","sass":"^1.92.0"}}' > "$ee/public/build/package.json"
 echo '{"name":"foundation-sites","version":"6.6.3"}' > "$ee/public/build/node_modules/foundation-sites/package.json"
-echo '<p>{exp:channel:entries channel="pages"}{title}{/exp:channel:entries}</p>' > "$ee/system/user/templates/site-a/site.group/index.html"
+echo '<p>{exp:channel:entries channel="pages"}{title}{/exp:channel:entries}</p>' > "$ee/system/user/templates/demo/site.group/index.html"
 run "$ee" --force >/dev/null
 assert_false "EE CLAUDE.md doesn't assume Tailwind" grep -qi 'tailwind' "$ee/CLAUDE.md"
 assert_false "EE CLAUDE.md doesn't assume PostCSS" grep -qi 'postcss' "$ee/CLAUDE.md"
 assert_true "block lists Foundation from public/build" grep -qF -- "- **CSS:** Foundation 6.6.3" "$ee/CLAUDE.md"
 assert_true "Foundation library reference added" grep -qF '.claude/libraries/foundation.md' "$ee/CLAUDE.md"
-assert_true "template group is the folder, not .DS_Store" grep -qF 'templates/site-a/' "$ee/CLAUDE.md"
+assert_true "template group is the folder, not .DS_Store" grep -qF 'templates/demo/' "$ee/CLAUDE.md"
 assert_false "no .DS_Store template group" grep -qF '.DS_Store' "$ee/CLAUDE.md"
 assert_true "DDEV database version read from the second line" grep -qF 'MariaDB/10.6' "$ee/CLAUDE.md"
 

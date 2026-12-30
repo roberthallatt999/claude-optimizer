@@ -35,18 +35,22 @@
 set -euo pipefail
 
 # Each ai-config profile has its own Cloudflare account, token and page records, so a page
-# for one client never publishes under another's account. The org profile (and no profile)
-# keeps the original locations, which the org dev containers mount.
+# for one client never publishes under another's account. A
+# profile can name other locations with cloudflare_dir and cloudflare_keychain.
 _PROFILE="$("$(dirname "${BASH_SOURCE[0]}")/profile.sh" 2>/dev/null | sed -n 's/^profile=//p' | head -1)"
-# A profile can share another's Cloudflare setup ("cloudflare = studio"), when its
+# A profile can share another's Cloudflare setup ("cloudflare = other-profile"), when its
 # share domain lives in that account.
 _CF_NAME="$("$(dirname "${BASH_SOURCE[0]}")/profile.sh" cloudflare 2>/dev/null)"
 _CF_NAME="${_CF_NAME:-$_PROFILE}"
-if [[ -n "$_CF_NAME" && "$_CF_NAME" != none && "$_CF_NAME" != org && "$_CF_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+if [[ -n "$_CF_NAME" && "$_CF_NAME" != none && "$_CF_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
   _CF_DIR="$HOME/.config/ai-config-cloudflare/$_CF_NAME"; _CF_SERVICE="cloudflare-api-$_CF_NAME"
 else
-  _CF_DIR="$HOME/.config/org-cloudflare"; _CF_SERVICE="cloudflare-api"
+  _CF_DIR="$HOME/.config/ai-config-cloudflare/default"; _CF_SERVICE="cloudflare-api"
 fi
+_set="$("$(dirname "${BASH_SOURCE[0]}")/profile.sh" cloudflare_dir 2>/dev/null || true)"
+[[ -n "$_set" ]] && _CF_DIR="${_set/#\~/$HOME}"
+_set="$("$(dirname "${BASH_SOURCE[0]}")/profile.sh" cloudflare_keychain 2>/dev/null || true)"
+[[ -n "$_set" ]] && _CF_SERVICE="$_set"
 KEYCHAIN_SERVICE="${CLOUDFLARE_KEYCHAIN_SERVICE:-$_CF_SERVICE}"
 CONFIG_FILE="${CLOUDFLARE_CONFIG:-$_CF_DIR/config}"
 TOKEN_FILE="${CLOUDFLARE_TOKEN_FILE:-$(dirname "$CONFIG_FILE")/api-token}"

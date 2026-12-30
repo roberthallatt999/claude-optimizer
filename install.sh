@@ -8,13 +8,12 @@
 #   ./install.sh
 #
 # After installation:
-#   ai-config --project=/path/to/project --with-all
+#   ai-config --project=/path/to/project
 #
 
 set -e
 
 # Colors
-RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
@@ -75,12 +74,22 @@ chmod +x "$SCRIPT_DIR/ai-config-fleet.sh"
 echo -e "  ${GREEN}✓${NC} Scripts are executable"
 echo ""
 
-# Check if aliases already exist
-if grep -q "alias ai-config=" "$SHELL_RC" 2>/dev/null; then
-  echo -e "${YELLOW}Aliases already exist in $SHELL_RC${NC}"
+# Aliases from an earlier install: nothing to do when they already point here; ask before
+# repointing another copy's, and leave them alone when there's no terminal to ask on.
+ADD_ALIASES=true
+if grep -qF "AI_CONFIG_REPO=\"$SCRIPT_DIR\"" "$SHELL_RC" 2>/dev/null \
+  || grep -qF "AI_CONFIG_REPO \"$SCRIPT_DIR\"" "$SHELL_RC" 2>/dev/null; then
+  ADD_ALIASES=false
+  echo -e "  ${GREEN}✓${NC} The ai-config commands are already in $SHELL_RC"
   echo ""
-  read -p "Update aliases to point to this installation? (y/n) " -n 1 -r
-  echo
+elif grep -qE "alias ai-config[= ]" "$SHELL_RC" 2>/dev/null; then
+  echo -e "${YELLOW}$SHELL_RC already has ai-config commands from another copy${NC}"
+  echo ""
+  REPLY=n
+  if [[ -t 0 ]]; then
+    read -p "Point them to this copy? (y/n) " -n 1 -r || REPLY=n
+    echo
+  fi
   if [[ $REPLY =~ ^[Yy]$ ]]; then
     # Remove old aliases
     if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -98,7 +107,8 @@ if grep -q "alias ai-config=" "$SHELL_RC" 2>/dev/null; then
     fi
     echo -e "  ${GREEN}✓${NC} Removed old aliases"
   else
-    echo -e "${YELLOW}Skipping alias installation${NC}"
+    ADD_ALIASES=false
+    echo -e "${YELLOW}The existing commands are left as they are${NC}"
     echo ""
     echo -e "${CYAN}You can manually add these to your shell config:${NC}"
     echo ""
@@ -108,11 +118,11 @@ if grep -q "alias ai-config=" "$SHELL_RC" 2>/dev/null; then
     echo "  alias ai-config-docs=\"\$AI_CONFIG_REPO/serve-docs.sh\""
     echo "  alias ai-config-fleet=\"\$AI_CONFIG_REPO/ai-config-fleet.sh\""
     echo ""
-    exit 0
   fi
 fi
 
 # Add aliases
+if [[ "$ADD_ALIASES" == true ]]; then
 echo -e "${CYAN}Adding aliases to $SHELL_RC...${NC}"
 
 if [[ "$SHELL_NAME" == "fish" ]]; then
@@ -139,6 +149,7 @@ fi
 
 echo -e "  ${GREEN}✓${NC} Aliases added"
 echo ""
+fi
 
 # Install global Claude config if directories exist
 if [[ -d "$SCRIPT_DIR/stacks" ]] || [[ -d "$SCRIPT_DIR/global-skills" ]] || [[ -f "$SCRIPT_DIR/global/CLAUDE.md" ]]; then
@@ -181,6 +192,20 @@ if [[ -d "$SCRIPT_DIR/stacks" ]] || [[ -d "$SCRIPT_DIR/global-skills" ]] || [[ -
   echo ""
 fi
 
+# ai-config and the safety guard both need jq; say so now instead of on the first project.
+if ! command -v jq >/dev/null 2>&1; then
+  case "$(uname -s)" in
+    Darwin) JQ_CMD="brew install jq" ;;
+    *) JQ_CMD="sudo apt-get install jq   (or your system's package manager)" ;;
+  esac
+  echo -e "${YELLOW}One tool is missing: jq${NC}"
+  echo "  ai-config can't set up a project without it, and the safety guard for all your"
+  echo "  Claude sessions isn't on yet. Install it, then run this installer again:"
+  echo ""
+  echo "    $JQ_CMD"
+  echo ""
+fi
+
 # Summary
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo -e "${GREEN}  Installation Complete!${NC}"
@@ -194,14 +219,14 @@ echo -e "Or open a new terminal window."
 echo ""
 echo -e "${CYAN}Then configure any project:${NC}"
 echo ""
-echo -e "  ${YELLOW}ai-config --project=/path/to/project --with-all${NC}"
+echo -e "  ${YELLOW}ai-config --project=/path/to/project${NC}"
 echo ""
 echo -e "${CYAN}Quick examples:${NC}"
-echo "  ai-config --project=. --with-all          # Current directory"
+echo "  ai-config --project=.                     # Current directory"
 echo "  ai-config --refresh --project=.           # Update existing"
-echo "  ai-config --project=. --with-all --dry-run  # Preview changes"
+echo "  ai-config --dry-run --project=.           # Preview changes"
 echo "  ai-config-fleet --root=~/sites            # Health-check every project"
 echo ""
 echo -e "${CYAN}Documentation:${NC}"
-echo "  ai-config-docs                            # Start docs server"
+echo "  https://roberthallatt999.github.io/claude-optimizer/"
 echo ""

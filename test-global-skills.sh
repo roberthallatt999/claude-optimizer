@@ -94,19 +94,19 @@ export AI_CONFIG_HOME="$cfg_home"
 mkdir -p "$cfg_home/profiles"
 assert_true  "profile: none configured says so" grep -qx 'profile=none' <<< "$(cd "$(tmp_dir)" && "$PROFILE")"
 assert_false "cloudflare: no profile, no share domain" "$CF" url some-page-0a1b2c3d
-printf 'name = Robert Hallatt\norganization = Example Society\nshare_domain = share.org.ca   # work\n' > "$cfg_home/profiles/work.conf"
-printf 'name = Robert Hallatt\norganization =\nshare_domain = share.example.org\n' > "$cfg_home/profiles/home.conf"
+printf 'name = Jane Doe\norganization = Example Society\nshare_domain = share.example.com   # work\n' > "$cfg_home/profiles/work.conf"
+printf 'name = Jane Doe\norganization =\nshare_domain = share.example.org\n' > "$cfg_home/profiles/home.conf"
 echo work > "$cfg_home/profile"
 proj_dir=$(tmp_dir)
 assert_true  "profile: machine default applies" grep -qx 'profile=work' <<< "$(cd "$proj_dir" && "$PROFILE")"
-assert_true  "profile: value lookup strips comments" test "$(cd "$proj_dir" && "$PROFILE" share_domain)" = share.org.ca
+assert_true  "profile: value lookup strips comments" test "$(cd "$proj_dir" && "$PROFILE" share_domain)" = share.example.com
 assert_true  "profile: empty value kept as empty" grep -qx 'organization=' <<< "$(AI_CONFIG_PROFILE=home "$PROFILE")"
 mkdir -p "$proj_dir/sub"
 printf '[options]\nstack = custom\nprofile = home  # side work\n' > "$proj_dir/ai-config.conf"
 assert_true  "profile: nearest ai-config.conf wins over the machine default" \
   test "$(cd "$proj_dir/sub" && "$PROFILE" share_domain)" = share.example.org
 assert_true  "profile: AI_CONFIG_PROFILE wins over ai-config.conf" \
-  test "$(cd "$proj_dir" && AI_CONFIG_PROFILE=work "$PROFILE" share_domain)" = share.org.ca
+  test "$(cd "$proj_dir" && AI_CONFIG_PROFILE=work "$PROFILE" share_domain)" = share.example.com
 assert_true  "profile: unknown name reports the missing file" grep -q '^missing=' <<< "$(AI_CONFIG_PROFILE=nope "$PROFILE")"
 assert_false "profile: a path in the name is refused" grep -q '^share_domain=' <<< "$(AI_CONFIG_PROFILE=../profiles/work "$PROFILE")"
 
@@ -128,13 +128,13 @@ assert_true  "folders: an unmapped folder falls back to the machine default" \
   grep -qx 'profile=work' <<< "$(cd "$(tmp_dir)" && "$PROFILE")"
 printf '[options]\nprofile = work\n' > "$tree/gig/forge/site-b/ai-config.conf"
 assert_true  "folders: a project's own profile beats the folder" \
-  test "$(cd "$tree/gig/forge/site-b" && "$PROFILE" share_domain)" = share.org.ca
+  test "$(cd "$tree/gig/forge/site-b" && "$PROFILE" share_domain)" = share.example.com
 CFCMD="$NOSLOP/scripts/cloudflare.sh"
 assert_true  "cloudflare: each profile has its own config and Keychain entry" \
   grep -q "ai-config-cloudflare/gig/config" <<< "$(cd "$tree/gig/forge" && env -u CLOUDFLARE_CONFIG -u CLOUDFLARE_TOKEN_FILE -u CLOUDFLARE_KEYCHAIN_SERVICE "$CFCMD" config 2>&1)"
-printf 'name = R\n' > "$cfg_home/profiles/org.conf"
-assert_true  "cloudflare: the org profile keeps the original location" \
-  grep -q "org-cloudflare/config" <<< "$(cd "$(tmp_dir)" && AI_CONFIG_PROFILE=org env -u CLOUDFLARE_CONFIG -u CLOUDFLARE_TOKEN_FILE -u CLOUDFLARE_KEYCHAIN_SERVICE "$CFCMD" config 2>&1)"
+printf 'name = R\ncloudflare_dir = ~/.config/legacy-cloudflare\n' > "$cfg_home/profiles/old.conf"
+assert_true  "cloudflare: cloudflare_dir in a profile sets the location" \
+  grep -q "legacy-cloudflare/config" <<< "$(cd "$(tmp_dir)" && AI_CONFIG_PROFILE=old env -u CLOUDFLARE_CONFIG -u CLOUDFLARE_TOKEN_FILE -u CLOUDFLARE_KEYCHAIN_SERVICE "$CFCMD" config 2>&1)"
 printf 'name = R\ncloudflare = studio\n' > "$cfg_home/profiles/gig.conf"
 assert_true  "cloudflare: a profile can share another's Cloudflare setup" \
   grep -q "ai-config-cloudflare/studio/config" <<< "$(cd "$tree/gig" && env -u CLOUDFLARE_CONFIG -u CLOUDFLARE_TOKEN_FILE -u CLOUDFLARE_KEYCHAIN_SERVICE "$CFCMD" config 2>&1)"
@@ -144,8 +144,8 @@ assert_true  "cloudflare: new scaffolds the gate" "$CF" new "$site" "Q3 Member C
 name=$(sed -n 's/^  "name": "\([^"]*\)".*/\1/p' "$site/wrangler.jsonc")
 assert_true  "cloudflare: name is the topic plus an 8-character hash" grep -Eq '^q3-member-centre-traffic-[0-9a-f]{8}$' <<< "$name"
 assert_true  "cloudflare: every request goes through the gate" grep -q '"run_worker_first": true' "$site/wrangler.jsonc"
-assert_true  "cloudflare: the page gets its own path on share.org.ca" \
-  grep -q "\"pattern\": \"share.org.ca/$name/\\*\", \"zone_name\": \"org.ca\"" "$site/wrangler.jsonc"
+assert_true  "cloudflare: the page gets its own path on share.example.com" \
+  grep -q "\"pattern\": \"share.example.com/$name/\\*\", \"zone_name\": \"example.com\"" "$site/wrangler.jsonc"
 assert_true  "cloudflare: the gate knows its path" grep -q "\"BASE_PATH\": \"/$name\"" "$site/wrangler.jsonc"
 assert_true  "cloudflare: no workers.dev address" grep -q '"workers_dev": false' "$site/wrangler.jsonc"
 assert_true  "cloudflare: a new page expires in 30 days by default" \
@@ -172,7 +172,7 @@ assert_true  "cloudflare: new records the page" test -f "$record"
 # ls -l reads the same on macOS and Linux; `stat -f` means different things on the two.
 assert_true  "cloudflare: the record is private" test "$(ls -l "$record" | cut -c1-10)" = "-rw-------"
 assert_true  "cloudflare: the record keeps the folder and address" \
-  jq -e --arg f "$(cd "$site" && pwd)" --arg a "https://share.org.ca/$name/" '.folder == $f and .address == $a' "$record"
+  jq -e --arg f "$(cd "$site" && pwd)" --arg a "https://share.example.com/$name/" '.folder == $f and .address == $a' "$record"
 assert_true  "cloudflare: describe works offline from the record" \
   grep -q "^folder: *$(cd "$site" && pwd)$" <<< "$("$CF" describe "$name" 2>&1)"
 assert_true  "cloudflare: describe says when Cloudflare can't be reached" \
@@ -191,8 +191,8 @@ echo "// mine" > "$site/worker.js"
 assert_true  "cloudflare: new in a page's folder keeps its name" grep -q "kept existing page $name" <<< "$("$CF" new "$site" other 2>&1)"
 assert_true  "cloudflare: new never overwrites" grep -qx '// mine' "$site/worker.js"
 assert_false "cloudflare: new refuses a topic with no letters" "$CF" new "$(tmp_dir)" '!!!'
-assert_true  "cloudflare: url defaults to share.org.ca" \
-  test "$("$CF" url "$name")" = "https://share.org.ca/$name/"
+assert_true  "cloudflare: url defaults to share.example.com" \
+  test "$("$CF" url "$name")" = "https://share.example.com/$name/"
 printf 'CLOUDFLARE_ACCOUNT_ID=abc\n' > "$CLOUDFLARE_CONFIG"
 "$CF" domain share.example.org >/dev/null
 assert_true  "cloudflare: domain sets the share domain" \

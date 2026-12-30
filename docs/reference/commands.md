@@ -47,7 +47,6 @@ ExpressionEngine projects also get these skills, which Claude uses when the task
 | `ee-stash-optimizer` | Stash caching |
 | `alpine-component-builder` | Alpine.js components |
 | `tailwind-utility-finder` | Picking the right Tailwind classes |
-| `ee-migrate` | Writing and shipping database migrations: new channels, fields, field groups, categories. Only on sites with the org migration tools (`org_tools` add-on) |
 
 Every project also gets the [workflow skills](../guides/superpowers.md).
 

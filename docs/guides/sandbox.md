@@ -299,16 +299,13 @@ Doppler tokens (`dp.st.…`, `dp.pt.…` and similar) are caught by the content 
 Each project gets its own folder there, named after the project plus a short code made from its path. Two
 projects with the same name never share tokens.
 
-## Moving from the old org-devcontainer (version 1)
+## Replacing an existing `.devcontainer/`
 
-- `org-devcontainer.py` still works for one more release; it calls the new script.
-- An old `.devcontainer/` is left alone. To replace it (the old one is backed up first):
+An old `.devcontainer/` is left alone. To replace it (the old one is backed up first):
 
 ```bash
 ai-config --refresh --devcontainer --force --project=.
 ```
-
-- With `profile = org`, the new allow list matches the old one, and the Keychain items keep their names.
 
 ## Problems
 
@@ -320,5 +317,4 @@ ai-config --refresh --devcontainer --force --project=.
 | An integration is "left out" | It needs a setting. Add it to your profile or `[sandbox]` |
 | Philter withholds output | Philter runs on the Mac. Type `/scrub` to see its state |
 
-How the container works inside: [devcontainer-kit/README.md](../../devcontainer-kit/README.md). Design notes:
-[ai-devcontainer-design.md](../development/ai-devcontainer-design.md).
+How the container works inside: [devcontainer-kit/README.md](../../devcontainer-kit/README.md).

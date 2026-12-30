@@ -33,7 +33,7 @@ case "$cmd" in
     esac
     if [ "$other_project" = true ]; then
       if ! [[ "$project" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
-        echo "ddev mysql: --project needs a DDEV project name, e.g. --project=site-a" >&2
+        echo "ddev mysql: --project needs a DDEV project name, e.g. --project=my-site" >&2
         exit 2
       fi
       host="ddev-$project-db" db_name=db

@@ -61,8 +61,7 @@ import review  # noqa: E402
 VERSION = "2.5.0"
 TOOL = "ai-devcontainer"
 # Mac-side state shared by every container on this Mac: the DDEV relay, the egress CA, each
-# project's token file. Kit 1.x used ~/.cache/org-devcontainer; ensure-relay.sh links one to
-# the other so containers built with either keep working.
+# project's token file.
 STATE = "${HOME}/.cache/ai-devcontainer"
 EE_MIGRATE_RELAY_NOTE = (
     "`.admin-scripts/ee-migrate.sh <staging|prod> status|rehearse|apply --expect=…` hands itself to the relay "
@@ -1549,34 +1548,13 @@ def write_kit(p: Project, dest: Path, update: bool = False) -> list[str]:
             (dest / name).write_text(gen_domains_conf(p))
             written.append(name)
     manifest_path.write_text("".join(f"{n}\t{d}\n" for n, d in sorted(manifest.items()) if d))
-    record_kit_root()
     if staged:
         print(f"  -> kept your edits to {', '.join(staged)}; new versions in .claude/ai-config/pending/.devcontainer/")
     return written
 
 
 def state_dir() -> Path:
-    """~/.cache/ai-devcontainer. On a Mac that ran kit 1.x, a link to ~/.cache/org-devcontainer, so
-    the relay, its tokens and the egress CA stay where running 1.x containers mount them
-    (ensure-relay.sh does the same)."""
-    cache = Path.home() / ".cache"
-    new, old = cache / "ai-devcontainer", cache / "org-devcontainer"
-    if not new.exists() and not new.is_symlink() and old.is_dir() and not old.is_symlink():
-        try:
-            new.symlink_to(old)
-        except OSError:
-            pass
-    return new
-
-
-def record_kit_root() -> None:
-    """Tell the relay where this checkout is (it compares ee-migrate.sh against the kit's template)."""
-    relay = state_dir() / "relay"
-    try:
-        relay.mkdir(parents=True, exist_ok=True)
-        (relay / "kit-root").write_text(str(KIT.parent) + "\n")
-    except OSError:
-        pass
+    return Path.home() / ".cache" / "ai-devcontainer"
 
 
 # ---------------------------------------------------------------- CLI

@@ -53,8 +53,6 @@ container you run the script directly, and the remote tiers stay with the develo
    upgrade is rehearsed on current data. In the dev container: `ddev sync prod` (the Mac asks first and
    takes a DDEV snapshot). Outside it, `cd .admin-scripts && ./sync.sh`, only after the developer's yes,
    since it replaces the local database. Never `sync.sh dev`: it pushes local data to staging.
-7. **Schema baseline** (sites with the `org_tools` add-on, listed by `ddev ee list | grep org:`):
-   `ddev ee org:schema-check --baseline=system/user/cache/schema-pre-<version>.json`
 
 Report the versions, anything flagged in step 3, and the plan in a few lines. Continue without waiting
 unless step 3 found a manual step or a blocker.
@@ -89,13 +87,11 @@ Every check must pass before anything is committed:
 2. **Scope:** `git status --short` shows changes only under `system/ee/`, the EE themes folder
    (`public/themes/ee/` or the site's equivalent) and `system/user/config/config.php`. No `installer`
    folder is left in `system/ee/`. Anything else: stop and explain.
-3. **Schema:** `ddev ee org:schema-check --compare=system/user/cache/schema-pre-<version>.json` reports
-   no new failures.
-4. **Caches and logs:** `ddev ee cache:clear`, then `ddev ee org:logs -s 1h` shows no new errors.
-5. **Pages:** the home page in each language (for example `/` and `/fr/`) and the control panel login
+3. **Caches and logs:** `ddev ee cache:clear`, then check `system/user/logs/` for new errors.
+4. **Pages:** the home page in each language (for example `/` and `/fr/`) and the control panel login
    (`eecp.php` or the site's CP entry) return 200 with no PHP error text. Fetch with `curl -sk` against the
    local URL from `CLAUDE.md`.
-6. **Developer check:** ask the developer to log in to the local control panel, open an entry and save it,
+5. **Developer check:** ask the developer to log in to the local control panel, open an entry and save it,
    and look at Add-ons for update notices. Wait for the answer.
 
 Then commit on the branch: `chore(ee): upgrade ExpressionEngine <old> → <new>`. Stage the paths from
