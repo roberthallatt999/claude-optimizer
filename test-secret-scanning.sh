@@ -480,7 +480,7 @@ assert_true "and within a few seconds" test $((SECONDS - _t0)) -lt 6
 mkdir -p "$_ext/a/b"; cp "$WORK/dirty.log" "$_ext/a/b/far.txt"
 for _c in "echo \$'\\c\\''; cat *.log #'" "cat \$'.\\x{65}nv'" 'cat ${?:+*.log}' 'cat ${$:+*.log}' 'cat ${-:+*.log}' \
           'x=a; cat ${x/a/*.log}' 'x=a; cat ${x//a/*.log}' 'x=; cat ${x/#/*.log}' \
-          "echo x( # it's ;cat *.log"$'\n)' 'cat **/extlink/**/far.txt' 'cat sub/**/extlink/**/b/*.txt'; do
+          "echo x( # it's ;cat *.log"$'\n)' '((echo a #; cat *.log' 'cat **/extlink/**/far.txt' 'cat sub/**/extlink/**/b/*.txt'; do
   assert_eq "denied: ${_c//$'\n'/ / }" "deny" "$(decision Bash "$(bash_of "$_c")")"
 done
 for _c in 'x=notes.txt; cat ${x%.txt}.txt' 'cat ${x/a/b} notes.txt'; do
@@ -490,7 +490,8 @@ done
 # A heredoc body is data, but only when the << really starts one.
 for _c in $'echo $\'a\'; cat <<X\n"\nX\ncat *.log #"' $'echo "\n <<X "\ncat *.log\nX' $'echo $((1<<X))\ncat *.log\nX' \
           $'echo "\'" \'\n<<X \'\ncat *.log\nX' $'echo # <<X\ncat *.log\nX' $'echo <<X `echo \ncat *.log\nX\n`' \
-          $'cat <<X\n$(cat *.log)\nX' $'((echo a) | (cat <<X))\n"\nX\ncat *.log #"' $'((echo a) ; cat <<X\n"\nX\n)\ncat *.log #"'; do
+          $'cat <<X\n$(cat *.log)\nX' $'((echo a) | (cat <<X))\n"\nX\ncat *.log #"' $'((echo a) ; cat <<X\n"\nX\n)\ncat *.log #"' \
+          $'cat <<"a\\\\b"\n"\na\\b\ncat *.log\na\\\\b\n: "' $'cat <<X\n"\\\nX\nX\ncat *.log #"' $'cat <<X\nhi \\\nX\n"\nX\ncat *.log #"'; do
   assert_eq "denied: ${_c//$'\n'/ / }" "deny" "$(decision Bash "$(bash_of "$_c")")"
 done
 for _c in $'cat > out.txt <<\'X\'\ndon\'t read *.log\nX' $'echo "don\'t" && cat <<X\nhi *.log\nX' \
@@ -505,6 +506,19 @@ for _c in "\$'cat' dirty.log" "\$'\\x63at' dirty.log" '$"cat" dirty.log' '=cat d
           'cat<dirty.log' 'env -i cat dirty.log' 'timeout 5 cat dirty.log' 'sudo -u me cat dirty.log' \
           'c"a"t .env' 'c\at .env | wc' '/bin/cat .env' "\$'cat' \$'.\\x65nv'"; do
   assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+
+# A name built from variables: their values stand in the command, or in the environment.
+for _c in 'a=dirty; cat $a.log' 'a=dirty; cat "${a}.log"' "S=$WORK; cat \$S/dirty.log" "S=$WORK T=\$S; cat \"\$T/dirty.log\"" \
+          'a=clean; a=dirty; cat $a.log' 'for f in dirty x; do cat $f.log; done' 'a=dir; a+=ty; cat $a.log' \
+          'a=dirtyx; cat ${a%x}.log' "for f in $(seq -s ' ' 1 40) dirty; do cat \$f.log; done" \
+          "for a in $(seq -s ' ' 1 30); do for b in $(seq -s ' ' 1 30); do for c in x y z; do cat \$a\$b\$c.log; done; done; done" \
+          'export a=dirty; cat ./$a.log' 'cat $PWD/dirty.log'; do
+  assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
+done
+for _c in 'a=notes; cat $a.txt' "S=$WORK; cat \$S/notes.txt" 'for f in notes; do cat "$f"; done' 'x=1; echo $x$y' \
+          'a=dirty; ls $a.log'; do
+  assert_eq "allowed: $_c" "allow" "$(decision Bash "$(bash_of "$_c")")"
 done
 
 # Less common tools print a file just as well.
@@ -526,7 +540,8 @@ for _c in "awk 'BEGIN{system(\"cat *.log\")}'" "python3 -c 'import os; os.system
 done
 # A lone * is left out there when it is multiplication, not when something reads it.
 for _c in "python3 -c 'import os; os.system(\"cat *\")'" "python3 -c 'import glob; print(open(glob.glob(\"*\")[0]).read())'" \
-          "perl -e 'system(\"head -5 *\")'"; do
+          "perl -e 'system(\"head -5 *\")'" "python3 -c 'import os; os.system(\"fold *\")'" \
+          "python3 -c 'import os; os.system(\"diff x *\")'"; do
   assert_eq "denied: $_c" "deny" "$(decision Bash "$(bash_of "$_c")")"
 done
 # A big program given by its path is run, not read; a script by such a name can hold anything.

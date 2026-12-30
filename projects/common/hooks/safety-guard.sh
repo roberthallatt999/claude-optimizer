@@ -628,11 +628,13 @@ shell_words() {
         else if (c == "\047" || c == "\"") { q = c; if (open) nested = 1 }
         # A comment starts only where a word would: not after "\ " or a joined line, or in ${…}.
         else if (c == "#" && !open && w == "" && !(i == 1 && cont) && (i == 1 || substr($0, i - 1, 1) ~ /[ \t;&|()]/)) {
-          if (nested || qual) lost = 1   # quotes inside ${…} are followed only roughly; zsh: *( # )
+          # Quotes inside ${…} are followed only roughly; zsh has no comments in *(…) or an open ((.
+          if (nested || qual || arith) lost = 1
           break
         }
         else if (c ~ /[ \t;&|()<>`]/) {
           if (c == "(") qual = (i > 1 && substr($0, i - 1, 1) !~ /[ \t;&|(<>=$]/); else if (c == ")") qual = 0
+          if (c == "(" && substr($0, i - 1, 1) == "(") arith = 1; else if (c == ")" && substr($0, i - 1, 1) == ")") arith = 0
           flush(); was = i + 1
         }
         else { if (c ~ /[*?{[]/) g = 1; w = w c }
@@ -642,6 +644,46 @@ shell_words() {
       if (!cont) flush()   # a line ending in a backslash carries on in the next
     }
     END { flush(); if (q != "" || open || lost) print "Uopen" }'
+}
+
+# fill_variables — of the words shell_words printed (stdin), those holding a $variable, with its
+# value filled in: every value the command gives it, else the environment's. One it can't know
+# (one read from input, ${x%y}) becomes *, when enough of the name is left to search by. Prints
+# "Umany" when there are too many combinations to list.
+fill_variables() {
+  LC_ALL=C awk '
+    function fill(w, round, unsure,   ref, name, pre, post, n, i, v) {
+      if (made > 2000) { if (!many++) print "Umany"; return }
+      if (round > 6 || !match(w, /\$([A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})/)) {
+        v = w; gsub(/[^A-Za-z0-9]/, "", v)
+        if (w !~ /\$/ && length(v) >= 3 && !(unsure && w ~ /[ \t]/)) { made++; print "g" w }
+        return
+      }
+      pre = substr(w, 1, RSTART - 1); ref = substr(w, RSTART + 1, RLENGTH - 1); post = substr(w, RSTART + RLENGTH)
+      name = ref; gsub(/[{}]/, "", name)
+      if (name in count && !(name in partly)) {
+        n = count[name]
+        for (i = 1; i <= n; i++) fill(pre value[name, i] post, round + 1, unsure)
+      }
+      else if (!(name in partly) && !(name in count) && name in ENVIRON) fill(pre ENVIRON[name] post, round + 1, unsure)
+      else fill(pre "*" post, round + 1, 1)
+    }
+    {
+      w = substr($0, 2)
+      # for x in a b; do: a and b are its values.
+      if (loop == 3) { if (w == "do") loop = 0; else if (count[var] < 32) value[var, ++count[var]] = w; else partly[var] = 1 }
+      if (loop == 2) { if (w == "in") loop = 3; else { partly[var] = 1; loop = 0 } }
+      if (loop == 1) { var = w; loop = 2 }
+      if (loop == 0 && (w == "for" || w == "select")) loop = 1
+      if (match(w, /^[A-Za-z_][A-Za-z0-9_]*\+?=/)) {
+        name = substr(w, 1, RLENGTH - 1)
+        if (sub(/\+$/, "", name)) partly[name] = 1
+        else if (count[name] < 32) value[name, ++count[name]] = substr(w, RLENGTH + 1)
+        else partly[name] = 1
+      }
+      else if (w ~ /\$[A-Za-z_{]/ && length(w) < 1000) word[++words] = w
+    }
+    END { for (j = 1; j <= words; j++) fill(word[j], 0, 0) }'
 }
 
 # drop_heredocs — the command on stdin without its heredoc bodies, whose wildcards the shell
@@ -669,7 +711,8 @@ drop_heredocs() {
         else if (c ~ /[ \t;&|<>()]/) break
         else { if (c == "$" || c == "`") lost = 1; d = d c }
       }
-      if (d == "" && !q) lost = 1
+      # Shells differ on escapes in a quoted end word, so only plain ones are followed.
+      if (d !~ /^[A-Za-z0-9_.-]+$/) lost = 1
       np++; tag[np] = d; quoted[np] = q; at[np] = sp; seen++
       return i - 1
     }
@@ -730,6 +773,7 @@ drop_heredocs() {
             if (dash[k]) sub(/^\t+/, "", b)
             if (b == tag[k]) break
             if (!quoted[k] && b ~ /\$[({[]|`/) live = 1
+            if (!quoted[k] && b ~ /\\$/) lost = 1   # joined with the next line, which may be the end word
           }
           if (j > NR) { lost = 1; break }
           if (live) for (m = ln + 1; m < j; m++) out[++no] = line[m]
@@ -2722,7 +2766,10 @@ EOF
 
 # Each may follow a wrapper (env, nice, timeout 5 …) or be given by its path (/bin/cat).
 _wrap='((env|nice|sudo|doas|timeout|gtimeout|stdbuf|caffeinate|ionice|setsid|nohup|time|command|exec|builtin|noglob|nocorrect|xargs|busybox|toybox)([[:space:]]+(-[^[:space:];&|]*|[0-9.]+[smhd]?|[a-z_][a-z0-9_]*=[^[:space:];&|]*))*[[:space:]]+)*([a-z0-9_.~-]*/)*'
-READ_VERBS="${S}${_wrap}(cat|zcat|gzcat|bzcat|xzcat|zless|zmore|zgrep|gunzip|unzip|less|more|head|tail|bat|batcat|nl|tac|strings|xxd|od|hexdump|base64|source|\.|grep|egrep|fgrep|rg|ag|ack|awk|gawk|sed|cut|sort|uniq|diff|cmp|jq|yq|cp|scp|rsync|curl|wget|nc|ncat|openssl|gpg|vi|vim|nvim|nano|emacs|code|open|pbcopy|xclip|python|python3|node|deno|php|ruby|perl|export|dotenv|tee|zip|tar|echo|printf|eval|read|rev|fold|pr|column|colrm|paste|expand|unexpand|fmt|iconv|join|comm|shuf|split|csplit|look|dd|tr|m4|install|ditto|pax|cpio|tsort|ptx|mawk|nawk|ed|ex|view|vimdiff|sdiff|diff3|colordiff|delta|hd|hexyl|most|glow|lolcat|pygmentize|highlight|textutil|say|base32|basenc|uuencode|xzgrep|bzgrep|zegrep|zfgrep|zstdcat|zstdgrep|lzcat|lz4cat|lzgrep|bunzip2|unxz|7z|bun|lua|tclsh|osascript|sqlite3|mapfile|readarray|print|g(cat|head|tail|nl|tac|od|grep|sed|cut|sort|uniq|cp|fold|pr|paste|expand|fmt|join|comm|shuf|split|dd|tr|base64))([[:space:]<>;&|)]|$)|${S}${G}[^;&|]*--no-index"
+# Tools, then the languages and words that also stand in program code (see _not_files).
+_tools="cat|zcat|gzcat|bzcat|xzcat|zless|zmore|zgrep|gunzip|unzip|less|more|head|tail|bat|batcat|nl|tac|strings|xxd|od|hexdump|base64|grep|egrep|fgrep|rg|ag|ack|cut|sort|uniq|diff|cmp|jq|yq|cp|scp|rsync|curl|wget|nc|ncat|openssl|gpg|vi|vim|nvim|nano|emacs|pbcopy|xclip|tee|zip|tar|rev|fold|pr|column|colrm|paste|expand|unexpand|fmt|iconv|join|comm|shuf|split|csplit|look|dd|tr|m4|install|ditto|pax|cpio|tsort|ptx|ed|ex|view|vimdiff|sdiff|diff3|colordiff|delta|hd|hexyl|most|glow|lolcat|pygmentize|highlight|textutil|say|base32|basenc|uuencode|xzgrep|bzgrep|zegrep|zfgrep|zstdcat|zstdgrep|lzcat|lz4cat|lzgrep|bunzip2|unxz|7z|sqlite3|mapfile|readarray|g(cat|head|tail|nl|tac|od|grep|sed|cut|sort|uniq|cp|fold|pr|paste|expand|fmt|join|comm|shuf|split|dd|tr|base64)"
+_langs="source|\.|awk|gawk|sed|code|open|python|python3|node|deno|php|ruby|perl|export|dotenv|echo|printf|eval|read|mawk|nawk|bun|lua|tclsh|osascript|print"
+READ_VERBS="${S}${_wrap}(${_tools}|${_langs})([[:space:]<>;&|)]|$)|${S}${G}[^;&|]*--no-index"
 # The ones that are rarely anything but a command, wherever the word stands (sudo -u me cat x).
 READ_WORDS='[gz]?cat|[bx]zcat|tac|[g]?(head|tail|nl|od|sed|sort|cut)|less|more|bat|strings|xxd|hexdump|base64|[efgz]?grep|rg|awk|gawk|mawk|nawk|jq|yq|cp|scp|rsync'
 # A command name the shell works out: $c x, ca$@t x, /bin/c?t x, =cat x (zsh), `echo cat` x.
@@ -2851,7 +2898,7 @@ if reads_file; then
     # multiplication there far more often than a wildcard, unless something reads it.
     _inner="$cmd"
     if [[ -z "$_glob_lost" && "$_glob_src" != *'$('* && "$_glob_src" != *'`'* && "$_shell_words" != *Uopen ]] \
-       && [[ ! "$(tr '\n' ';' <<< "$_al_flat")" =~ ($READ_WORDS)[[:space:]]([^\;\&\|]*[[:space:]])?[*/]*[*]|glob[a-z.]*\([^\)]*[*]|\<[*] ]]; then
+       && [[ ! "$(tr '\n' ';' <<< "$_al_flat")" =~ ($READ_WORDS|$_tools)[[:space:]]([^\;\&\|]*[[:space:]])?[*/]*[*]|glob[a-z.]*\([^\)]*[*]|\<[*] ]]; then
       _not_files='^G[*/]*$'
     fi
   elif [[ -n "$_glob_lost" ]]; then
@@ -2859,6 +2906,8 @@ if reads_file; then
   elif [[ "$_glob_src" == *'$('* || "$_glob_src" == *'`'* || "$_shell_words" == *Uopen ]]; then
     _inner="$_glob_src"   # "$(cat *.log)" expands inside its double quotes
   fi
+  [[ "$_shell_words" != *'$'* ]] || _strings+=$'\n'"$(printf '%s\n%s\n' "$_shell_words" "$_strings" | fill_variables)"
+  [[ $'\n'"$_strings"$'\n' != *$'\nUmany\n'* ]] || too_many
   while IFS= read -r tok; do
     _kind="${tok:0:1}" tok="${tok:1}"
     [[ -n "$tok" ]] || continue
