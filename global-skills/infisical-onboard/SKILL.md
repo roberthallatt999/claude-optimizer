@@ -31,7 +31,7 @@ last such line. Nothing about one site goes in the ai-config repo.
 | # | Who | Step |
 |---|---|---|
 | 0 | Claude | Preflight (below). Stop and report if the env file isn't dotenv or isn't where the stack profile expects. |
-| 1 | Claude | `bash <kit>/push-env-install.sh <repo>`; settle every `TODO` with the developer (edit the gitignored copy). |
+| 1 | Claude | `bash <kit>/scripts/push-env-install.sh <repo>`; settle every `TODO` with the developer (edit the gitignored copy). |
 | 2 | Developer | Create or confirm the Infisical project (`website-<repo>` / `app-<repo>`), then `infisical init` in the repo. Claude commits `.infisical.yaml` (project ID only). |
 | 3 | Developer | `.admin-scripts/push-env.sh import local`, `import staging` (if set), `import prod`. Each prints "Imported and verified". A "value differs" name is fixed in the UI. |
 | 4 | Developer | Type the GitHub secret names into `prod` → `/github-actions` from the old `secrets.yaml`, except `SSH_PRIVATE_KEY`: set it from its key file (see "The SSH deploy key" below). `.admin-scripts/push-env.sh` must show every target "Up to date" and "All N names are in both". |
@@ -82,5 +82,5 @@ A failed upload changes nothing on the server. Keep the old file until a deploy 
 
 ## Updating every site
 
-`bash <kit>/push-env-install.sh <repo>...` keeps each site block. Then the developer runs
+`bash <kit>/scripts/push-env-install.sh <repo>...` keeps each site block. Then the developer runs
 `.admin-scripts/push-env.sh` in each; every target should still be "Up to date".

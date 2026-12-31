@@ -11,11 +11,9 @@ Where things live in this repository. For the files ai-config adds to *your* pro
 | `ai-config-fleet.sh` | Runs ai-config across many projects (`ai-config-fleet`) |
 | `serve-docs.sh`, `index.html` | The docs website (`ai-config-docs`) |
 | `install.sh` | Sets up ai-config on a computer |
-| `update-superpowers.sh` | Downloads the latest workflow skills |
-| `run-tests.sh`, `test-*.sh` | The tests: one suite per feature |
 | `ai-config.conf` | This repository's own [project settings](../guides/project-policy.md) |
 | `CLAUDE.md` | Instructions for Claude when working on this repository |
-| `.github/workflows/tests.yml` | Runs the tests on GitHub, on macOS and Ubuntu |
+| `.github/workflows/tests.yml` | Runs the tests on GitHub, on Ubuntu |
 
 ## Folders
 
@@ -31,9 +29,10 @@ Where things live in this repository. For the files ai-config adds to *your* pro
 | `vendor/` | Which exact version of each outside skill is used (`skills.conf`), and local patches |
 | `devcontainer-kit/` | Everything for the [sandboxes](../guides/sandbox.md) |
 | `scripts/` | Smaller tools. See [Other scripts](scripts.md) |
+| `tests/` | One `test-*.sh` per feature, and `run-tests.sh`, which runs them |
+| `assets/` | The README banner and link preview, with the page they are made from |
 | `profiles/` | `example.conf`, a sample [profile](../guides/profiles.md). Real profiles live in your private repository |
-| `examples/` | Sample finished `CLAUDE.md` files |
-| `docs/` | These pages |
+| `docs/` | These pages, and sample finished `CLAUDE.md` files in `docs/examples/` |
 
 ## Inside a stack folder
 

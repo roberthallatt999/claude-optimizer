@@ -5630,7 +5630,7 @@ update_superpowers() {
     return 0
   }
 
-  local updater="$SCRIPT_DIR/update-superpowers.sh"
+  local updater="$SCRIPT_DIR/scripts/update-superpowers.sh"
   if [[ ! -x "$updater" ]]; then
     [[ -f "$updater" ]] || return 0   # script not present — nothing to do
   fi

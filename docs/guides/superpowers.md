@@ -98,7 +98,7 @@ has.
 To update by hand, run this from the ai-config folder. It needs a clean working tree:
 
 ```bash
-./update-superpowers.sh
+scripts/update-superpowers.sh
 ```
 
 It prints the `git diff` command to review what changed. If the number of skills changed, update the count in

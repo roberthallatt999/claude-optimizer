@@ -17,13 +17,13 @@ cd claude-optimizer
 Run every suite, several at once (a full run takes about as long as the slowest suite, around 6 minutes):
 
 ```bash
-./run-tests.sh
+tests/run-tests.sh
 ```
 
 Run only the suites you name. The `test-` and `.sh` parts are optional:
 
 ```bash
-./run-tests.sh safety-guard refresh-additive
+tests/run-tests.sh safety-guard refresh-additive
 ```
 
 The same tests run on GitHub, on macOS and Ubuntu, for every push. Shell scripts must also pass:
@@ -32,7 +32,7 @@ The same tests run on GitHub, on macOS and Ubuntu, for every push. Shell scripts
 shellcheck -S warning setup-project.sh
 ```
 
-**Every change needs a test** in the matching `test-*.sh` file. A bug fix needs a test that would have caught the
+**Every change needs a test** in the matching `tests/test-*.sh` file. A bug fix needs a test that would have caught the
 bug.
 
 ## Try a change on a scratch project
@@ -64,11 +64,11 @@ Then set it up for real and check it:
 | You want to | Where | Remember |
 |---|---|---|
 | Change what a stack gets | `projects/<stack>/` | No script change needed: stack files win over `projects/common/` |
-| Add a stack | A new `projects/<stack>/` folder, plus detection in `setup-project.sh` | Add cases to `test-stack-detection.sh`, and a row to the [stacks page](../reference/stacks.md) |
-| Detect a new front-end tool | The list in `projects/common/detect-frontend.sh` | Add a case to `test-frontend-detection.sh` |
-| Change the safety guard | `projects/common/hooks/safety-guard.sh` | Add a case to `test-safety-guard.sh`, including one that tries to get round your change |
+| Add a stack | A new `projects/<stack>/` folder, plus detection in `setup-project.sh` | Add cases to `tests/test-stack-detection.sh`, and a row to the [stacks page](../reference/stacks.md) |
+| Detect a new front-end tool | The list in `projects/common/detect-frontend.sh` | Add a case to `tests/test-frontend-detection.sh` |
+| Change the safety guard | `projects/common/hooks/safety-guard.sh` | Add a case to `tests/test-safety-guard.sh`, including one that tries to get round your change |
 | Change a `CLAUDE.md` section | `projects/common/<section>.md` | Keep the `BEGIN`/`END` marker name the same everywhere `setup-project.sh` uses it |
-| Ship a new file to projects | Use `install_file` or `install_rendered` in `setup-project.sh` | Never copy straight over a project's file. These functions keep the user's edits and make backups. `test-refresh-additive.sh` checks it |
+| Ship a new file to projects | Use `install_file` or `install_rendered` in `setup-project.sh` | Never copy straight over a project's file. These functions keep the user's edits and make backups. `tests/test-refresh-additive.sh` checks it |
 
 ## Style
 

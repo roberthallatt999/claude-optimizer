@@ -62,7 +62,7 @@ This repository provides automated Claude Code configuration deployment across *
 - `setup-project.sh` - Main deployment script (aliased as `ai-config`)
 - `serve-docs.sh` - Local documentation server (aliased as `ai-config-docs`)
 - `ai-config-fleet.sh` - Run `--doctor` / `--refresh` across every project under a folder (aliased as `ai-config-fleet`)
-- `run-tests.sh` - Run every `test-*.sh` suite, in parallel (`-j N`; CI: `.github/workflows/tests.yml`)
+- `tests/run-tests.sh` - Run every `tests/test-*.sh` suite, in parallel (`-j N`; CI: `.github/workflows/tests.yml`)
 - `scripts/sync-noslop.sh` - Build (or `--update`) the global `noslop` skill from its overlay and pinned upstream copy
 - `scripts/vendor-skills.sh` - `--list` / `--fetch` / `--bump` the third-party skills pinned in `vendor/skills.conf` (patches in `vendor/patches/`)
 - `scripts/link-global-skills.sh` - Link `global-skills/*` and the private `~/.config/ai-config/skills/*` into `~/.claude/skills/` (used by `install.sh` and every `ai-config` run)
@@ -114,8 +114,8 @@ superpowers/
 ├── commands/                 # Slash commands
 └── hooks/                    # Session hooks
 
-test-*.sh                     # 29 test suites, each independently runnable
-run-tests.sh                  # Runs every test-*.sh suite, or a selected subset
+tests/                        # test-*.sh, one suite per feature, and run-tests.sh, which runs them
+scripts/                      # Smaller tools (skill updates, global guard, push-env installer)
 ai-config-fleet.sh            # --doctor / --refresh / --list across many projects
 .github/workflows/tests.yml   # CI: Ubuntu suites + shellcheck on pushes to main (Docker suite skipped)
 ```

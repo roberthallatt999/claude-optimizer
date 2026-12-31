@@ -14,7 +14,7 @@ cd ~/.ai-config
 | `ai-config-fleet --root=~/sites` | Check every project in a folder. Add `--refresh` to refresh them all, or `--list` to list them |
 | `ai-config-docs` | Open these docs at `http://localhost:8000`. Add a port number to use another port, or `--no-open` to skip opening the browser |
 | `./install.sh` | Set up ai-config on this computer. Safe to run again |
-| `./update-superpowers.sh` | Download the latest workflow skills. Every setup does this unless you add `--skip-superpowers-update` |
+| `scripts/update-superpowers.sh` | Download the latest workflow skills. Every setup does this unless you add `--skip-superpowers-update` |
 
 ## Safety
 
@@ -58,9 +58,9 @@ The scripts in `devcontainer-kit/files/` are copied into each `.devcontainer/` a
 
 | Command | What it does |
 |---|---|
-| `./run-tests.sh` | Run every test suite, several at once |
-| `./run-tests.sh -j 1` | Run them one at a time |
-| `./run-tests.sh fleet safety-guard` | Run only the suites you name |
-| `./run-tests.sh --list` | List the suites |
+| `tests/run-tests.sh` | Run every test suite, several at once |
+| `tests/run-tests.sh -j 1` | Run them one at a time |
+| `tests/run-tests.sh fleet safety-guard` | Run only the suites you name |
+| `tests/run-tests.sh --list` | List the suites |
 
 See [Contributing](../development/contributing.md).

@@ -22,7 +22,7 @@
 # Only file names, package.json, and markup are read.
 #
 # Source of truth: claude-optimizer/projects/common/detect-frontend.sh
-# Tests:           claude-optimizer/test-frontend-detection.sh
+# Tests:           claude-optimizer/tests/test-frontend-detection.sh
 
 set -uo pipefail
 

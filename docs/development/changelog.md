@@ -4,6 +4,8 @@ What changed and why, newest first. For every commit, run `git log --oneline` in
 
 ## December 2026
 
+- **A tidier repository.** Tests are in `tests/` (run them with `tests/run-tests.sh`), `update-superpowers.sh` and
+  `push-env-install.sh` are in `scripts/`, and the sample `CLAUDE.md` files are in `docs/examples/`.
 - **Easier first run.** The installer says so when `jq` is missing, can be run twice, works without a terminal,
   and finishes its setup when the commands are already in your shell.
 - **Nothing in the repo belongs to one organization.** Tooling written for particular sites moved out. A test

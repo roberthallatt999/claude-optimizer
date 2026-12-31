@@ -40,21 +40,21 @@ jobs:
           shellcheck -S warning
           setup-project.sh
           ai-config-fleet.sh
-          run-tests.sh
+          tests/run-tests.sh
           serve-docs.sh
-          update-superpowers.sh
-          test-cms-intelligence.sh
-          test-fleet.sh
-          test-frontend-detection.sh
-          test-install-deps.sh
-          test-lifecycle.sh
-          test-okf-memory.sh
-          test-refresh-additive.sh
-          test-remote-guard.sh
-          test-protected-paths.sh
-          test-safety-guard.sh
-          test-secret-scanning.sh
-          test-security-policy.sh
+          scripts/update-superpowers.sh
+          tests/test-cms-intelligence.sh
+          tests/test-fleet.sh
+          tests/test-frontend-detection.sh
+          tests/test-install-deps.sh
+          tests/test-lifecycle.sh
+          tests/test-okf-memory.sh
+          tests/test-refresh-additive.sh
+          tests/test-remote-guard.sh
+          tests/test-protected-paths.sh
+          tests/test-safety-guard.sh
+          tests/test-secret-scanning.sh
+          tests/test-security-policy.sh
           projects/common/detect-frontend.sh
           projects/common/hooks/safety-guard.sh
           projects/common/okf/okf-check.sh
@@ -66,28 +66,28 @@ jobs:
           scripts/link-global-skills.sh
           scripts/install-noslop-prune.sh
           global-skills/noslop/scripts/cloudflare.sh
-          test-global-skills.sh
-          test-design-skills.sh
-          test-leak-guards.sh
-          test-ddev-relay.sh
-          test-devcontainer.sh
-          test-vscode-config.sh
-          test-run-tests.sh
-          test-egress-proxy.sh
-          test-engineering-practices.sh
-          test-gitignore-safety.sh
-          test-philter.sh
-          test-project-policy.sh
-          test-token-budget.sh
-          test-claude-sandbox.sh
-          test-ddev-shim.sh
-          push-env-install.sh
-          test-push-env.sh
-          test-install.sh
-          test-private-names.sh
+          tests/test-global-skills.sh
+          tests/test-design-skills.sh
+          tests/test-leak-guards.sh
+          tests/test-ddev-relay.sh
+          tests/test-devcontainer.sh
+          tests/test-vscode-config.sh
+          tests/test-run-tests.sh
+          tests/test-egress-proxy.sh
+          tests/test-engineering-practices.sh
+          tests/test-gitignore-safety.sh
+          tests/test-philter.sh
+          tests/test-project-policy.sh
+          tests/test-token-budget.sh
+          tests/test-claude-sandbox.sh
+          tests/test-ddev-shim.sh
+          scripts/push-env-install.sh
+          tests/test-push-env.sh
+          tests/test-install.sh
+          tests/test-private-names.sh
           install.sh
           projects/common/templates/push-env/push-env.sh
 
       - name: Run test suites
-        # Bash 3.2 (macOS's /bin/bash) is checked locally: /bin/bash ./run-tests.sh
-        run: /bin/bash ./run-tests.sh
+        # Bash 3.2 (macOS's /bin/bash) is checked locally: /bin/bash tests/run-tests.sh
+        run: /bin/bash tests/run-tests.sh

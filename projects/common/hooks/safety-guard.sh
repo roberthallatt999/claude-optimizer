@@ -21,7 +21,7 @@
 # bug can never wedge a session (the settings deny-list remains the backstop).
 #
 # Source of truth: claude-optimizer/projects/common/hooks/safety-guard.sh
-# Tests:           claude-optimizer/test-safety-guard.sh
+# Tests:           claude-optimizer/tests/test-safety-guard.sh
 
 set -uo pipefail
 
