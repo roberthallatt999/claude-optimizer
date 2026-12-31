@@ -56,7 +56,7 @@ the better home.
 
 | Page | When to use it |
 |---|---|
-| [Dev container](runbooks/devcontainer.md) | Run Claude for one project inside a locked-down VS Code container |
+| [Dev container](runbooks/devcontainer.md) | Run Claude for one project inside a locked-down VS Code container. Needs the Dev Containers extension |
 | [Enclave](runbooks/enclave.md) | The same idea, using Eclipse Enclave |
 | [Claude Code sandbox](runbooks/claude-sandbox.md) | The lightest option: no Docker needed |
 | [Monthly safety check](runbooks/safety-checkup.md) | Ten minutes to confirm the protections still work |

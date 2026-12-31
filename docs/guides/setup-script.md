@@ -106,7 +106,7 @@ Nothing changes unless you use one of these. See [Sandboxes](sandbox.md).
 
 | Option | What it does |
 |---|---|
-| `--devcontainer` | Also write a locked-down VS Code dev container |
+| `--devcontainer` | Also write a locked-down VS Code dev container. Needs Docker and VS Code's Dev Containers extension |
 | `--sandbox=devcontainer` | The same |
 | `--sandbox=enclave` | Use Eclipse Enclave instead |
 | `--sandbox=claude` | Use Claude Code's own sandbox. No Docker needed |

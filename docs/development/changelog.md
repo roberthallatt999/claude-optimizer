@@ -12,6 +12,8 @@ What changed and why, newest first. For every commit, run `git log --oneline` in
   (`test-private-names.sh`) keeps private names from coming back.
 - **Says up front that it's opinionated.** The README and docs home explain that the choices are personal, and how to
   switch parts off, add your own or fork it.
+- **Dev containers say what they need.** `--devcontainer` tells you when VS Code's Dev Containers extension is missing
+  and how to install it, and the guides ask for it first.
 - **Docs online.** The same pages `ai-config-docs` shows are published with GitHub Pages.
 - **The safety guard checks every file a command would read.** Wildcards, `~`, quoted names, names built from
   variables, and files listed after the first are all followed. If the check can't finish in eight seconds, the

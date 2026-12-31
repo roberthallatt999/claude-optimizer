@@ -1333,7 +1333,9 @@ def gen_readme(p: Project) -> str:
         lines.append(f"1. Nothing to start by hand: opening the container runs `ensure-ddev.sh` on the Mac, which "
                      f"starts DDEV project `{p.ddev_name}` (and any project it links to) and stops it again when "
                      f"the container closes. A project that was already running is left running.")
-    lines += ["1. VS Code: **Dev Containers: Reopen in Container**.",
+    lines += ["1. Once per computer: install the VS Code **Dev Containers** extension "
+              "(`code --install-extension ms-vscode-remote.remote-containers`).",
+              "1. VS Code: **Dev Containers: Reopen in Container**.",
               "1. In the container terminal: `claude` (sign in once; it persists).", "",
               "## Where to run what", "",
               "| Container (you or Claude) | Mac terminal |", "| --- | --- |",

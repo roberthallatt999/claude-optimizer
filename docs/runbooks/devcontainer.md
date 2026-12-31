@@ -3,6 +3,9 @@
 This runs Claude Code for one project inside a VS Code container. The container reaches only the sites you
 allow, holds no real tokens, and can't change its own safety rules. Background: [Sandboxes](../guides/sandbox.md).
 
+> **You need the Dev Containers extension.** VS Code can't open a container without it, and the **Reopen in
+> Container** command won't appear. It's free, made by Microsoft, and installed once per computer (step 2 below).
+
 ## Once per Mac
 
 **1. Check you have what's needed.** Each command should print something, not an error.
@@ -13,19 +16,22 @@ Docker Desktop, running:
 docker info
 ```
 
-The VS Code Dev Containers extension:
-
-```bash
-code --list-extensions | grep ms-vscode-remote.remote-containers
-```
-
 Python 3:
 
 ```bash
 python3 --version
 ```
 
-**2. Store a GitHub token in your Mac's Keychain.** The container uses it to push and open pull requests, but
+**2. Install the VS Code Dev Containers extension.** It's safe to run again if you already have it:
+
+```bash
+code --install-extension ms-vscode-remote.remote-containers
+```
+
+If `code` isn't found, open the Extensions panel in VS Code (`Cmd+Shift+X`), search for **Dev Containers**, and
+click Install.
+
+**3. Store a GitHub token in your Mac's Keychain.** The container uses it to push and open pull requests, but
 never sees it: it's added on the way out.
 
 Create a **fine-grained** token on GitHub, limited to the repositories you work on, with read and write access

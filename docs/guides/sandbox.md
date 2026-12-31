@@ -11,7 +11,7 @@ Sandboxes are optional. Without one of the options below, nothing on this page h
 | | Claude Code sandbox | Dev container | Enclave |
 |---|---|---|---|
 | Set up with | `--sandbox=claude` | `--devcontainer` | `--sandbox=enclave` |
-| You need | Nothing extra on a Mac | Docker and VS Code | Enclave and Docker |
+| You need | Nothing extra on a Mac | Docker, VS Code and its [Dev Containers extension](../runbooks/devcontainer.md#once-per-mac) | Enclave and Docker |
 | What's contained | Terminal commands only | Everything Claude does | Everything Claude does |
 | Only allowed websites | Yes | Yes | Yes |
 | Block list | Yes | Yes | No |

@@ -123,6 +123,18 @@ check "a .devcontainer/ it didn't write is skipped" '[[ "$out" == *SKIPPED* ]] &
 S=$(new_project via-setup)
 "$SETUP" --project="$S" --devcontainer --force --no-superpowers --skip-vscode >"$work/setup.out" 2>&1
 check "ai-config --devcontainer deploys the config first" '[[ -f $S/CLAUDE.md && -f $S/.claude/hooks/safety-guard.sh ]]'
+# VS Code can't open the container without its Dev Containers extension, so a missing one is said.
+# shellcheck disable=SC2034  # used inside check's quoted conditions
+{ fake_code=$(mktemp -d)
+printf '#!/bin/sh\necho dbaeumer.vscode-eslint\n' > "$fake_code/code"; chmod +x "$fake_code/code"
+out_noext=$(PATH="$fake_code:$PATH" "$SETUP" --refresh --project="$S" --no-superpowers --skip-vscode 2>&1)
+printf '#!/bin/sh\necho ms-vscode-remote.remote-containers\n' > "$fake_code/code"
+out_ext=$(PATH="$fake_code:$PATH" "$SETUP" --refresh --project="$S" --no-superpowers --skip-vscode 2>&1)
+rm -rf "$fake_code"; }
+check "a missing Dev Containers extension is reported with the install command" \
+  '[[ $out_noext == *"code --install-extension ms-vscode-remote.remote-containers"* ]]'
+check "an installed one isn't mentioned" '[[ $out_ext != *"--install-extension ms-vscode-remote"* ]]'
+check "the generated README names the extension" 'grep -q ms-vscode-remote.remote-containers "$S/.devcontainer/README.md"'
 check "ai-config --devcontainer writes .devcontainer/" '[[ -f $S/.devcontainer/.ai-devcontainer.manifest ]]'
 check "the safety hook is re-registered in managed settings" 'grep -q safety-guard.sh "$S/.devcontainer/managed-settings.json"'
 check "settings.local.json exists to be mounted read-only" '[[ -f $S/.claude/settings.local.json ]]'

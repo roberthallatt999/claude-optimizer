@@ -5369,6 +5369,11 @@ run_sandbox_step() {
   # --force says yes.
   [[ "$FORCE" == true ]] && args+=(--yes)
   python3 "$SANDBOX_KIT/ai-devcontainer.py" "${args[@]}" 2>&1 | sed 's/^/  /'
+  if ! command -v code >/dev/null 2>&1 || ! code --list-extensions 2>/dev/null | grep -qix 'ms-vscode-remote.remote-containers'; then
+    echo -e "  ${YELLOW}⚠${NC}  To open the container, VS Code needs the Dev Containers extension. Install it once:"
+    echo "      code --install-extension ms-vscode-remote.remote-containers"
+    echo "      (or search for \"Dev Containers\" in VS Code's Extensions panel)"
+  fi
   # Mounted read-only, so it must exist before the container starts.
   if [[ -d "$PROJECT_DIR/.claude" && ! -f "$PROJECT_DIR/.claude/settings.local.json" ]]; then
     echo "{}" > "$PROJECT_DIR/.claude/settings.local.json"
