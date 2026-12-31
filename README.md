@@ -19,6 +19,12 @@ Claude Code starts every project knowing nothing about it, and it can run almost
 Optimizer fixes both. Run `ai-config` in a project folder and it works out what the site is built with, then sets
 Claude Code up for it.
 
+> [!NOTE]
+> **This is an opinionated setup.** The stacks, rules and skills here are the ones I use and trust, not a list of
+> everything good. If something you like is missing, that isn't a verdict on it. You can
+> [switch parts off or change them per project](docs/README.md#make-it-yours), or fork the repo and make it your own.
+> It's MIT-licensed, so you don't need to ask.
+
 ```console
 $ ai-config --project=.
 Auto-detected stack from project files: nextjs

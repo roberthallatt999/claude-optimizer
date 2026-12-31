@@ -6,6 +6,23 @@ New here? Read these three pages in order:
 2. [Set up a project](getting-started/quick-start.md): run it on your first site.
 3. [Keep projects up to date](guides/updating-projects.md): what to do after that.
 
+## Make it yours
+
+This setup is opinionated. It holds the frameworks, rules and skills its author uses, and it leaves out plenty of
+good ones. You don't have to agree with all of it:
+
+| You want to | Do this |
+|---|---|
+| Leave something out | Use a `--no-…` or `--skip-…` option, such as `--no-superpowers`. See [all options](guides/setup-script.md) |
+| Drop one file for good | List it under `[exclude]` in [`ai-config.conf`](guides/project-policy.md) |
+| Add your own rules | Edit the files in your project. [Updates keep your changes](guides/updating-projects.md) |
+| Use a framework that isn't listed | Run `ai-config --discover --project=.` and Claude writes the setup from your code |
+| Change the defaults everywhere | Fork the repo, edit `projects/`, and install from your fork |
+
+Found a bug, or something that's wrong for a framework listed here? Please
+[open an issue](https://github.com/roberthallatt999/claude-optimizer/issues). For a different preference, a fork is
+the better home.
+
 ## How to read these pages
 
 - **Every command is in its own box** with a **Copy** button. Paste it into Terminal and press Return.
