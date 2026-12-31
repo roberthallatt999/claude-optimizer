@@ -1788,8 +1788,11 @@ function sed_parse(W, i, m,   j, k, a, ch, v, script, have, first, nop, endo) {
         ch = substr(a, k, 1)
         if (index("nrEusz", ch)) continue
         if (ch == "l") {   # GNU: a line length follows; BSD: a flag on its own
-          if (k == length(a)) { if (W[j + 1] ~ /^[0-9]+$/) j++ }
-          else while (substr(a, k + 1, 1) ~ /[0-9]/) k++
+          v = (k < length(a)) ? substr(a, k + 1) : W[j + 1]
+          if (k == length(a) && v ~ /^[0-9]+$/) { j++; break }
+          # Anything else has to mean the same read either way: only plain flags do.
+          if (v !~ ((k < length(a)) ? "^[0-9]*[nrEusz]*$" : "^-[nrEusz]+$")) { SED_W = 1; return }
+          while (substr(a, k + 1, 1) ~ /[0-9]/) k++
           continue
         }
         if (ch != "e") { SED_W = 1; return }   # -f, unknown
@@ -1998,10 +2001,32 @@ function names_an_ignore(g,   k) {
 }
 # text_only — a command that treats what is piped in as text, never as the names of files to open.
 function text_only(c, W, i, m,   j) {
-  for (j = i + 1; j <= m; j++) if (W[j] ~ /^--files0/) return 0
+  if (isin(c, "sort wc")) for (j = i + 1; j <= m; j++) if (W[j] ~ /^--fil/) return 0   # --files0-from, shortened too
   if (isin(c, "wc tee pbcopy echo printf true false : test [ exit return")) return 1
   if (c == "git") return W[i + 1] == "check-ignore"
   return isin(c, CONTENT_CMD) && !content_writes(c, W, i, m)
+}
+# piped_into — the segment whose input pipe reaches segment h, directly or through the group,
+# subshell or loop around it. 0: none.
+function piped_into(h,   p) {
+  if (SPREV[h] == "|") return h
+  for (p = h; p; p = SBEF[p]) {
+    if (SPREV[p] == "(" && SPREV[SBEF[p]] == "|") return SBEF[p]
+    if (SPREV[p] == "|" && isin(SW[p, 1], "{ while until for if case")) return p
+  }
+  return 0
+}
+# opens_names_in — a command that takes an ignore file as its list of files, or runs it.
+function opens_names_in(c, W, i, m, h,   j, k) {
+  if (text_only(c, W, i, m)) return 0
+  for (k = 1; k <= SRN[h]; k++) if (SRO[h, k] ~ /^<>?$/ && is_ignore_file(SRT[h, k])) return 1
+  if (isin(c, "sh bash zsh dash ksh source .")) { for (j = i + 1; j <= m; j++) if (is_ignore_file(W[j])) return 1; return 0 }
+  for (j = i + 1; j <= m; j++) {
+    k = W[j]; sub(/^(--fil[a-z0-9-]*=|-[a-zA-Z]*T)/, "", k)
+    if (k != W[j] && is_ignore_file(k == "" ? W[j + 1] : k)) return 1
+    if (W[j] ~ /^--fil[a-z0-9-]*$/ && is_ignore_file(W[j + 1])) return 1
+  }
+  return 0
 }
 # name_is_used — true when a name written to or found in an ignore file may be opened by another
 # command: piped into xargs, a loop or a shell, or put on a command line by $(…).
@@ -2015,10 +2040,10 @@ function name_is_used(   h, p, k, m, i, j, c, W, WK, xa, subs, takes) {
     if (isin(c, "read mapfile readarray parallel")) takes = 1
     if (subs && c != "" && !isin(c, "[ [[ test echo printf exit return cd export local declare readonly git"))
       for (j = i + 1; j <= m; j++) if (W[j] ~ /[$`]/) return 1
-    p = h
-    if (SPREV[p] == "(" && SPREV[SBEF[p]] == "|") p = SBEF[p]   # | (cmd)
-    if (!takes && (c == "" || SPREV[p] != "|" || text_only(c, W, i, m))) continue
-    if (SPREV[p] != "|") return 1   # its input comes from somewhere this can't follow
+    if (c != "" && opens_names_in(c, W, i, m, h)) return 1
+    p = piped_into(h)
+    if (!takes && (c == "" || !p || p != h && isin(c, NEUTRAL) || text_only(c, W, i, m))) continue
+    if (!p) return 1   # its input comes from somewhere this can't follow
     while (SPREV[p] == "|") {
       p = SBEF[p]
       if (!SC[p] || isin(SW[p, 1], "} done fi esac") || names_an_ignore(p)) return 1

@@ -631,6 +631,16 @@ bash_expect deny "echo .env | tee -a .gitignore | sed 's/^/cat /' | sh"
 bash_expect deny 'cat $(grep .env .gitignore)'
 bash_expect deny 'for f in $(grep .env .gitignore); do cat $f; done'
 bash_expect deny 'f=$(grep .env .gitignore); cat $f'
+bash_expect deny 'echo .env | tee -a .gitignore | wc --files0-from=-'
+bash_expect deny 'echo .env | tee -a .gitignore | sort --fil=-'
+bash_expect deny 'echo .env >> .gitignore; tar cf - -T .gitignore'
+bash_expect deny 'echo .env >> .gitignore; rsync --files-from=.gitignore . /tmp/x'
+bash_expect deny 'echo .env >> .gitignore; zip - -@ < .gitignore'
+bash_expect deny 'echo .env >> .gitignore; bash .gitignore'
+bash_expect deny 'echo .env | tee -a .gitignore | { true; python3 -c "print(open(input()).read())"; }'
+bash_expect deny 'echo .env | tee -a .gitignore | (cd . && python3 -c "print(open(input()).read())")'
+bash_expect none 'echo .env >> .gitignore; rsync --exclude-from=.gitignore src/ /tmp/x'
+bash_expect none 'echo .env >> .gitignore; tar czf x.tgz --exclude-from .gitignore src'
 bash_expect none 'echo .env | tee -a .gitignore | wc -l'
 bash_expect none 'echo .env | tee -a .gitignore > /dev/null'
 bash_expect none 'grep .env .gitignore | head -3'
@@ -668,6 +678,9 @@ bash_expect ask "sed -li '' s/a/b/ .claude/hooks/safety-guard.sh"
 bash_expect ask "sed -l 5 -i s/a/b/ .claude/hooks/safety-guard.sh"
 bash_expect ask "sed -e p -l -i.bak .claude/hooks/safety-guard.sh"
 bash_expect ask "sed -l 'w .claude/hooks/safety-guard.sh' x"
+bash_expect ask "sed -l p 'w .claude/hooks/safety-guard.sh' x"
+bash_expect ask "sed -l -ep 'w .claude/hooks/safety-guard.sh' x"
+bash_expect ask "sed -lep 'w .claude/hooks/safety-guard.sh' x"
 bash_expect ask 'sed s/a/b/ .claude/hooks/safety-guard.sh -I .bak'
 bash_expect ask 'sed s/a/b/ .claude/hooks/safety-guard.sh --in-place=.bak'
 # env -S splits its string into the command to run.
