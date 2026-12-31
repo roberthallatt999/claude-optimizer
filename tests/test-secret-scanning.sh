@@ -251,6 +251,7 @@ T_SLACK="xo""xb-$(rep 7 16)"
 T_GOOGLE="AI""za$(rep B 35)"
 T_SENDGRID="S""G.$(rep A 20).$(rep B 20)"
 T_NPM="np""m_$(rep A 36)"
+T_MONGO="mongodb""+srv"   # in pieces: GitHub reports the whole address as a leaked credential
 T_DO="dop_""v1_$(rep a 64)"
 T_JWT="ey""J$(rep a 12).ey""J$(rep b 12).$(rep c 16)"
 
@@ -272,7 +273,7 @@ DigitalOcean token|$T_DO
 JWT|$T_JWT
 MySQL DSN|mysql://svc:R7kQm2Wp@10.0.0.9:3306/app
 Postgres DSN|postgres://svc:R7kQm2Wp@10.0.0.9:5432/app
-MongoDB SRV DSN|mongodb+srv://svc:R7kQm2Wp@cluster.mongodb.net/app
+MongoDB SRV DSN|${T_MONGO}://svc:R7kQm2Wp@cluster.mongodb.net/app
 Redis DSN|redis://svc:R7kQm2Wp@10.0.0.9:6379
 AMQP DSN|amqp://svc:R7kQm2Wp@10.0.0.9:5672
 Basic-auth URL|https://svc:R7kQm2Wp@internal.corp.net/hook
