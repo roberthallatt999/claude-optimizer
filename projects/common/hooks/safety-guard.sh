@@ -2018,6 +2018,29 @@ function piped_into(h,   p) {
 }
 # names_ignore_at — word w holds the name of an ignore file: alone, in an option, or inside code.
 function names_ignore_at(w) { return w ~ /(^|[^A-Za-z0-9_-])\.((git|docker|prettier|eslint|npm|stylelint)?ignore|gitattributes)([^A-Za-z0-9_.-]|$)/ }
+# sed_edits_only — every script given to sed only deletes, prints or replaces lines.
+function sed_edits_only(W, i, m,   j, k, n) {
+  n = 0; k = 0
+  for (j = i + 1; j <= m; j++) {
+    if (W[j] ~ /^(-[a-zA-Z]*f|--fi)/) return 0
+    if (W[j] ~ /^-[nirE]*e$/ || W[j] == "--expression") { n++; if (W[++j] !~ SED_EDIT) return 0; continue }
+    if (W[j] ~ /^(-[a-zA-Z]*e.|--e)/) return 0
+    if (W[j] ~ /^-/ || W[j] == "") continue
+    if (!k) k = j
+  }
+  return n ? 1 : (k && W[k] ~ SED_EDIT)
+}
+# copy_is_used — segment h copies an ignore file under another name that a later command mentions.
+function copy_is_used(W, i, m, h,   j, k, g, to) {
+  to = ""; for (j = i + 1; j <= m; j++) if (W[j] !~ /^-/) to = W[j]
+  if (is_ignore_file(to) || bname(to) == "" || bname(to) == ".") return 0
+  to = bname(to)
+  for (g = 1; g <= SEG_N; g++) if (g != h) {
+    for (k = 1; k <= SC[g]; k++) if (index(SW[g, k], to)) return 1
+    for (k = 1; k <= SRN[g]; k++) if (index(SRT[g, k], to)) return 1
+  }
+  return 0
+}
 # ignore_file_use — what a command may do with the names in an ignore file it is given.
 # 0: nothing, 1: it opens or runs them, 2: this can't tell. Only known-safe uses are 0.
 function ignore_file_use(c, W, i, m, h,   j, k, safe) {
@@ -2031,17 +2054,21 @@ function ignore_file_use(c, W, i, m, h,   j, k, safe) {
     if (W[j] ~ /^--?fil[a-z0-9-]*$/ && W[j] != "--filter" && is_ignore_file(W[j + 1])) return 1
   }
   if (c == "git") {
+    GIT_RISK = 0; k = git_subcommand(W, i, m)
+    if (GIT_RISK || git_risky_args(W, k, m) || isin(lc(W[k]), "submodule bisect rebase filter-branch difftool mergetool")) return 2
     for (j = i + 1; j <= m; j++) if (W[j] ~ /^--pathspec-fr/) return 2
     return 0
   }
   # These copy, move, list, format or publish the file itself, or only write to it.
   safe = isin(c, NEUTRAL " [[ for case cp mv rm ln touch chmod chown ls stat file du mkdir basename dirname realpath readlink md5 md5sum shasum sha256sum dos2unix truncate sort uniq gh code vi vim nvim nano open")
-  if (c == "find") { safe = 1; for (j = i + 1; j <= m; j++) if (W[j] ~ /^-files0/) safe = 0 }
-  if (c == "sed") { safe = 0; for (j = i + 1; j <= m; j++) if (W[j] ~ /^(\/[^\/]*\/[dp]|s\/[^\/]*\/[^\/]*\/g?)$/) safe = 1 }
+  if (isin(c, "cp mv ln") && copy_is_used(W, i, m, h)) return 2
+  if (isin(c, "vi vim nvim")) for (j = i + 1; j <= m; j++) if (W[j] ~ /^(-[a-zA-Z]*[cSs]|--cmd|-l|\+)/) safe = 0
+  if (c == "find") { safe = 1; for (j = i + 1; j <= m; j++) if (W[j] ~ /^-(files0|exec|ok)/) safe = 0 }
+  if (c == "sed") safe = sed_edits_only(W, i, m)
   if (safe) return 0
   for (j = i + 1; j <= m; j++) {
     if (!names_ignore_at(W[j])) continue
-    if (W[j] ~ /^--(exclude|exclude-from|ignore-file|ignore-path|filter)=/ || W[j - 1] ~ /^--(exclude|exclude-from|ignore-file|ignore-path|filter)$/) continue
+    if (isin(c, "rsync tar gtar zip du diff rg fd npx bunx pnpm yarn npm prettier eslint stylelint docker") && (W[j] ~ /^--(exclude|exclude-from|ignore-file|ignore-path|filter)=/ || W[j - 1] ~ /^--(exclude|exclude-from|ignore-file|ignore-path|filter)$/)) continue
     return 2
   }
   return names_ignore_at(SB[h]) ? 2 : 0
@@ -2073,7 +2100,7 @@ function name_is_used(   h, p, k, m, i, j, c, W, WK, xa, subs, takes, maybe) {
     p = piped_into(h)
     # $(…) in a command that is piped into reads the same input: … | cat $(cat)
     if (p && !maybe) for (j = 1; j <= m; j++) {
-      k = W[j]; gsub(/\$\(\(/, "", k)
+      k = W[j]; gsub(/\$\(\([^()$`]*\)\)/, "", k)
       gsub(/\$\((tput|date|pwd|whoami|hostname|nproc|uname|git rev-parse)[^$`;|&<()\n]*\)/, "", k)   # these read no input
       if (k ~ /[$<]\(|`/ && feeds_names(p)) { maybe = 2; break }
     }
@@ -2611,6 +2638,7 @@ END {
   Q1 = sprintf("%c", 39)
   RANK["safe"] = 0; RANK["content"] = 1; RANK["write"] = 2; RANK["opaque"] = 3
   DRANK["none"] = 0; DRANK["ask"] = 1; DRANK["deny"] = 2
+  SED_EDIT = "^(/[^/]*/[dp]|s/[^/]*/[^/]*/g?)$"
   NEUTRAL = "cd pushd popd true false exit : sleep echo printf test umask wait shopt set export unset alias local readonly return"
   SAFE_CMD = "ls ll pwd whoami id groups hostname uptime date df du free uname which type whereis stat file wc readlink realpath basename dirname nproc lscpu lsb_release md5sum sha1sum sha224sum sha256sum sha384sum sha512sum shasum b2sum cksum tty locale getconf"
   CONTENT_CMD = "cat head tail less more grep egrep fgrep zgrep zcat bzcat xzcat rg ag ack awk gawk mawk sed cut sort uniq strings xxd od hexdump tac nl jq yq diff cmp base64 column fold fmt tr paste join comm journalctl dmesg last lastlog who w ps pgrep top htop lsof netstat ss history"
