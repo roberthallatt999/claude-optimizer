@@ -53,10 +53,11 @@ took=$((SECONDS - start))
 check "-j 1 runs one at a time" '[[ $took -ge 4 ]]'
 check "the slowest recorded suite starts first" '[[ $(grep -m1 "—" <<< "$out") == *test-gamma.sh* ]]'
 
-suite zeta 'echo "zeta: 1 passed, 2 failed"; echo "the reason it failed"; exit 1'
+suite zeta 'echo "FAIL: the early one"; seq 1 60; echo "zeta: 1 passed, 2 failed"; echo "the reason it failed"; exit 1'
 out=$("$R/run-tests.sh" 2>&1); rc=$?
 check "a failing suite: exit 1" '[[ $rc -eq 1 ]]'
 check "its failures are counted and its log tail shown" '[[ "$out" == *"test-zeta.sh — 2 failed"* && "$out" == *"│ the reason it failed"* ]]'
+check "a failure further up than the log tail is listed too" '[[ "$out" == *"│ FAIL: the early one"* ]]'
 log_dir=$(sed -n "s/.* — logs: //p" <<< "$out")
 check "the log folder is kept after a failure" '[[ -n "$log_dir" && -f "$log_dir/test-zeta.log" ]]'
 rm -rf "$log_dir"

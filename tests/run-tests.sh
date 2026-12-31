@@ -208,6 +208,8 @@ report_suite() {
     fi
     echo -e "  ${RED}✗${NC} $suite — $detail (${secs}s), see $log"
     if [[ -n "$plain" ]]; then
+      # The tail alone can miss them: in a long suite the failures are often further up.
+      LC_ALL=C grep -E '^[[:space:]]*(FAIL|✗)' <<< "$plain" | grep -vE 'FAIL: [0-9]+[[:space:]]*$' | head -n 40 | cut -c1-240 | sed 's/^/    │ /' || true
       echo -e "    ${YELLOW}last $TAIL_LINES lines:${NC}"
       tail -n "$TAIL_LINES" <<< "$plain" | sed 's/^/    │ /'
     else
