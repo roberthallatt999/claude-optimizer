@@ -646,6 +646,40 @@ bash_expect none 'echo .env | tee -a .gitignore > /dev/null'
 bash_expect none 'grep .env .gitignore | head -3'
 bash_expect none 'echo .env >> .gitignore; git ls-files | xargs wc -l'
 bash_expect none 'cd "$ROOT" && echo .env >> .gitignore && cat "$ROOT/.gitignore"'
+# After a name goes into an ignore file, only known-safe uses of that file pass; the rest ask.
+bash_expect deny 'echo .env >> .gitignore; ./.gitignore'
+bash_expect deny 'echo .env >> .gitignore; tcsh .gitignore'
+bash_expect ask  'echo .env >> .gitignore; busybox ash .gitignore'
+bash_expect ask  'echo .env | tee -a .gitignore | cat $(cat)'
+bash_expect ask  'echo .env | tee -a .gitignore | cat $(</dev/stdin)'
+bash_expect ask  'echo .env | tee -a .gitignore | cat `cat`'
+bash_expect ask  'echo .env | tee -a .gitignore | f=$(cat); cat $f'
+bash_expect ask  'echo .env >> .gitignore; tar cfT - .gitignore'
+bash_expect ask  'echo .env >> .gitignore; tar -cf - -I .gitignore'
+bash_expect ask  'echo .env >> .gitignore; tar -cf - @.gitignore'
+bash_expect ask  'echo .env >> .gitignore; python3 show.py .gitignore'
+bash_expect ask  'echo .env >> .gitignore; python3 show.py --list=.gitignore'
+bash_expect ask  "echo .env >> .gitignore; perl -ne 'chomp; open F,\$_; print <F>' .gitignore"
+bash_expect ask  "echo .env >> .gitignore; node -e 'show(\".gitignore\")'"
+bash_expect ask  $'echo .env >> .gitignore; python3 <<\'EOF\'\nshow(".gitignore")\nEOF'
+bash_expect ask  "echo .env >> .gitignore; sed 's/^/cat /e' .gitignore"
+bash_expect ask  'echo .env >> .gitignore; git add --pathspec-from-file=.gitignore'
+bash_expect none 'echo .env >> .gitignore; python3 build.py'
+bash_expect none 'python3 show.py .gitignore'
+bash_expect none 'echo .env >> .gitignore; git add .gitignore && git commit -m "Update .gitignore"'
+bash_expect none 'echo .env >> .gitignore; git diff .gitignore | head -$(tput lines)'
+bash_expect none 'cp .gitignore .gitignore.bak; echo .env >> .gitignore'
+bash_expect none 'echo .env >> .gitignore; sort -u -o .gitignore .gitignore'
+bash_expect none 'touch .gitignore; [ -f .gitignore ] && echo .env >> .gitignore; ls -la .gitignore'
+bash_expect none 'echo .env >> .gitignore; find . -name .gitignore'
+bash_expect none "echo .env >> .gitignore; rsync -a --filter=':- .gitignore' src/ /tmp/x"
+bash_expect none 'echo .env >> .prettierignore; npx prettier --ignore-path .prettierignore --check src'
+bash_expect none 'echo .env | tee -a .gitignore | head -$((1+2))'
+# Asking about the ignore file must not hide that another file in the command holds a key.
+IGN_DIR="$(mktemp -d)"; printf 'key = %s\n' "$TOK_AWS" > "$IGN_DIR/notes.txt"
+bash_expect deny "echo .env >> .gitignore; python3 show.py .gitignore; cat $IGN_DIR/notes.txt"
+bash_expect deny "sed -i '' '/^\\.env\$/d' .gitignore; cat $IGN_DIR/notes.txt"
+rm -rf "$IGN_DIR"
 
 echo ""
 echo -e "${CYAN}--- Changing the safety configuration with any tool asks ---${NC}"

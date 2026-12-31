@@ -2016,22 +2016,49 @@ function piped_into(h,   p) {
   }
   return 0
 }
-# opens_names_in — a command that takes an ignore file as its list of files, or runs it.
-function opens_names_in(c, W, i, m, h,   j, k) {
+# names_ignore_at — word w holds the name of an ignore file: alone, in an option, or inside code.
+function names_ignore_at(w) { return w ~ /(^|[^A-Za-z0-9_-])\.((git|docker|prettier|eslint|npm|stylelint)?ignore|gitattributes)([^A-Za-z0-9_.-]|$)/ }
+# ignore_file_use — what a command may do with the names in an ignore file it is given.
+# 0: nothing, 1: it opens or runs them, 2: this can't tell. Only known-safe uses are 0.
+function ignore_file_use(c, W, i, m, h,   j, k, safe) {
+  if (is_ignore_file(W[i])) return 1
   if (text_only(c, W, i, m)) return 0
   for (k = 1; k <= SRN[h]; k++) if (SRO[h, k] ~ /^<>?$/ && is_ignore_file(SRT[h, k])) return 1
-  if (isin(c, "sh bash zsh dash ksh source .")) { for (j = i + 1; j <= m; j++) if (is_ignore_file(W[j])) return 1; return 0 }
+  if (isin(c, "sh bash zsh dash ksh csh tcsh fish ash mksh source .")) { for (j = i + 1; j <= m; j++) if (is_ignore_file(W[j])) return 1; return 0 }
   for (j = i + 1; j <= m; j++) {
     k = W[j]; sub(/^(--fil[a-z0-9-]*=|-[a-zA-Z]*T)/, "", k)
     if (k != W[j] && is_ignore_file(k == "" ? W[j + 1] : k)) return 1
-    if (W[j] ~ /^--fil[a-z0-9-]*$/ && is_ignore_file(W[j + 1])) return 1
+    if (W[j] ~ /^--?fil[a-z0-9-]*$/ && W[j] != "--filter" && is_ignore_file(W[j + 1])) return 1
+  }
+  if (c == "git") {
+    for (j = i + 1; j <= m; j++) if (W[j] ~ /^--pathspec-fr/) return 2
+    return 0
+  }
+  # These copy, move, list, format or publish the file itself, or only write to it.
+  safe = isin(c, NEUTRAL " [[ for case cp mv rm ln touch chmod chown ls stat file du mkdir basename dirname realpath readlink md5 md5sum shasum sha256sum dos2unix truncate sort uniq gh code vi vim nvim nano open")
+  if (c == "find") { safe = 1; for (j = i + 1; j <= m; j++) if (W[j] ~ /^-files0/) safe = 0 }
+  if (c == "sed") { safe = 0; for (j = i + 1; j <= m; j++) if (W[j] ~ /^(\/[^\/]*\/[dp]|s\/[^\/]*\/[^\/]*\/g?)$/) safe = 1 }
+  if (safe) return 0
+  for (j = i + 1; j <= m; j++) {
+    if (!names_ignore_at(W[j])) continue
+    if (W[j] ~ /^--(exclude|exclude-from|ignore-file|ignore-path|filter)=/ || W[j - 1] ~ /^--(exclude|exclude-from|ignore-file|ignore-path|filter)$/) continue
+    return 2
+  }
+  return names_ignore_at(SB[h]) ? 2 : 0
+}
+# feeds_names — the pipe reaching segment p may carry a name out of an ignore file.
+function feeds_names(p) {
+  while (SPREV[p] == "|") {
+    p = SBEF[p]
+    if (!SC[p] || isin(SW[p, 1], "} done fi esac") || names_an_ignore(p)) return 1
   }
   return 0
 }
-# name_is_used — true when a name written to or found in an ignore file may be opened by another
-# command: piped into xargs, a loop or a shell, or put on a command line by $(…).
-function name_is_used(   h, p, k, m, i, j, c, W, WK, xa, subs, takes) {
-  subs = 0; for (k = 1; k <= NSUBS; k++) if (SUBS[k] ~ /ignore/) subs = 1
+# name_is_used — whether a name written to or found in an ignore file may be opened by another
+# command: piped into xargs, a loop or a shell, put on a command line by $(…), or read from the
+# file. 0: no, 1: yes, 2: this can't tell.
+function name_is_used(   h, p, k, m, i, j, c, W, WK, xa, subs, takes, maybe) {
+  maybe = 0; subs = 0; for (k = 1; k <= NSUBS; k++) if (SUBS[k] ~ /ignore/) subs = 1
   for (h = 1; h <= SEG_N; h++) {
     m = load_seg(h, W, WK); if (!m) continue
     xa = WRAP_XARGS; WRAP_XARGS = 0
@@ -2040,24 +2067,29 @@ function name_is_used(   h, p, k, m, i, j, c, W, WK, xa, subs, takes) {
     if (isin(c, "read mapfile readarray parallel")) takes = 1
     if (subs && c != "" && !isin(c, "[ [[ test echo printf exit return cd export local declare readonly git"))
       for (j = i + 1; j <= m; j++) if (W[j] ~ /[$`]/) return 1
-    if (c != "" && opens_names_in(c, W, i, m, h)) return 1
+    k = (c != "") ? ignore_file_use(c, W, i, m, h) : 0
+    if (k == 1) return 1
+    if (k) maybe = 2
     p = piped_into(h)
+    # $(…) in a command that is piped into reads the same input: … | cat $(cat)
+    if (p && !maybe) for (j = 1; j <= m; j++) {
+      k = W[j]; gsub(/\$\(\(/, "", k)
+      gsub(/\$\((tput|date|pwd|whoami|hostname|nproc|uname|git rev-parse)[^$`;|&<()\n]*\)/, "", k)   # these read no input
+      if (k ~ /[$<]\(|`/ && feeds_names(p)) { maybe = 2; break }
+    }
     if (!takes && (c == "" || !p || p != h && isin(c, NEUTRAL) || text_only(c, W, i, m))) continue
     if (!p) return 1   # its input comes from somewhere this can't follow
-    while (SPREV[p] == "|") {
-      p = SBEF[p]
-      if (!SC[p] || isin(SW[p, 1], "} done fi esac") || names_an_ignore(p)) return 1
-    }
+    if (feeds_names(p)) return 1
   }
-  return 0
+  return maybe
 }
 function quote_word(w) { gsub(/["\n]/, " ", w); return (w == "" || w ~ /[ \t;&|()<>]/) ? "\"" w "\"" : w }
 function ignore_mode(   g, W, WK, DROP, m, i, j, k, c, out, line, scripts, nf, bad, endo, pats, body, used, names) {
   out = ""; scripts = ""; names = ""; used = name_is_used()
   for (g = 1; g <= SEG_N; g++) {
     m = load_seg(g, W, WK); split("", DROP); i = kw_skip(W, m); c = W[i]; body = SB[g]
-    if (used) {   # nothing is exempt, a name given as a search pattern included
-      if (isin(c, "echo printf cat tee grep egrep fgrep rg sed")) names = names " " joinw(W, i + 1, m) " " body
+    if (used && isin(c, "echo printf cat tee grep egrep fgrep rg sed")) names = names " " joinw(W, i + 1, m) " " body
+    if (used == 1) {   # nothing is exempt, a name given as a search pattern included
     } else if (c == "echo" || c == "printf") {
       k = out_to_ignore(g)
       if (k == 1 || (k == 0 && SNEXT[g] == "|" && tee_to_ignore(g + 1))) for (j = i + 1; j <= m; j++) DROP[j] = 1
@@ -2098,7 +2130,8 @@ function ignore_mode(   g, W, WK, DROP, m, i, j, k, c, out, line, scripts, nf, b
     if (SNEXT[g] == "|") line = line " |"
     out = out substr(line, 2) "\n"
   }
-  gsub(/\n/, " ", scripts); gsub(/\037/, " ", names)
+  if (used == 2) scripts = scripts " " names   # still exempt, but asked about
+  gsub(/[\n\037]/, " ", scripts); gsub(/\037/, " ", names)
   printf "%s\037%s\037%s", scripts, names, out
 }
 
@@ -2988,10 +3021,6 @@ reads_file() {
     || LC_ALL=C grep -qixE "[GL](.*/)?($READ_WORDS)" <<< "$_shell_words"
 }
 
-if [[ -z "$secret" && -n "$ign_edit" ]]; then
-  decide ask "This command touches an ignore file and references '${ign_edit}'. Confirm it does not expose secret values."
-fi
-
 if [[ -n "$secret" ]]; then
   TEMPLATE_COPY="${S}cp[[:space:]]+(-[a-z]+[[:space:]]+)*[^[:space:]]*\.(example|sample|template|dist)[[:space:]]+[^[:space:]]*\.env[^[:space:];&|]*[[:space:]]*($|[;&|])"
   EXISTENCE_ONLY="${S}(ls|test|\[|stat|file|touch|chmod|chown)([[:space:]]|$)"
@@ -3536,6 +3565,11 @@ if m '(^|[^a-z0-9_.-])(ssh|scp|rsync|wp|mysql|mariadb|psql|mongosh|mongo|redis-c
       [[ "${r_nssh:-0}" -ge "${_nssh_seen:-1}" ]] && SSH_CLEARED=true
       ;;
   esac
+fi
+
+# --- A secret's name in an ignore file: asked once nothing above has denied ---
+if [[ -z "$secret" && -n "$ign_edit" ]]; then
+  decide ask "This command touches an ignore file and references '${ign_edit}'. Confirm it does not expose secret values."
 fi
 
 # --- Credential-shaped strings in the command (heredocs, echo/tee, curl) ------
