@@ -2038,7 +2038,14 @@ function copy_is_used(W, i, m, h,   j, k, g, to) {
   for (g = 1; g <= SEG_N; g++) if (g != h) {
     for (k = 1; k <= SC[g]; k++) if (index(SW[g, k], to)) return 1
     for (k = 1; k <= SRN[g]; k++) if (index(SRT[g, k], to)) return 1
+    if (index(SB[g] "", to)) return 1
   }
+  return 0
+}
+# takes_exclude_file — a command whose --exclude-from, --ignore-path… only leaves files out.
+function takes_exclude_file(c, W, i, m,   j) {
+  if (!isin(c, "npx bunx pnpm yarn npm")) return isin(c, "rsync tar gtar zip du diff rg fd prettier eslint stylelint")
+  for (j = i + 1; j <= m; j++) if (W[j] !~ /^-/ && !isin(W[j], "exec dlx")) return isin(W[j], "prettier eslint stylelint")
   return 0
 }
 # ignore_file_use — what a command may do with the names in an ignore file it is given.
@@ -2050,8 +2057,8 @@ function ignore_file_use(c, W, i, m, h,   j, k, safe) {
   if (isin(c, "sh bash zsh dash ksh csh tcsh fish ash mksh source .")) { for (j = i + 1; j <= m; j++) if (is_ignore_file(W[j])) return 1; return 0 }
   for (j = i + 1; j <= m; j++) {
     k = W[j]; sub(/^(--fil[a-z0-9-]*=|-[a-zA-Z]*T)/, "", k)
-    if (k != W[j] && is_ignore_file(k == "" ? W[j + 1] : k)) return 1
-    if (W[j] ~ /^--?fil[a-z0-9-]*$/ && W[j] != "--filter" && is_ignore_file(W[j + 1])) return 1
+    if (k != W[j] && is_ignore_file((k == "" ? W[j + 1] : k) "")) return 1
+    if (W[j] ~ /^--?fil[a-z0-9-]*$/ && W[j] != "--filter" && is_ignore_file(W[j + 1] "")) return 1
   }
   if (c == "git") {
     GIT_RISK = 0; k = git_subcommand(W, i, m)
@@ -2062,16 +2069,19 @@ function ignore_file_use(c, W, i, m, h,   j, k, safe) {
   # These copy, move, list, format or publish the file itself, or only write to it.
   safe = isin(c, NEUTRAL " [[ for case cp mv rm ln touch chmod chown ls stat file du mkdir basename dirname realpath readlink md5 md5sum shasum sha256sum dos2unix truncate sort uniq gh code vi vim nvim nano open")
   if (isin(c, "cp mv ln") && copy_is_used(W, i, m, h)) return 2
-  if (isin(c, "vi vim nvim")) for (j = i + 1; j <= m; j++) if (W[j] ~ /^(-[a-zA-Z]*[cSs]|--cmd|-l|\+)/) safe = 0
+  if (isin(c, "vi vim nvim")) {   # any option may name a script, and so may what it reads as keys
+    if (SB[h] != "" || piped_into(h)) return 2
+    for (j = i + 1; j <= m; j++) if (W[j] ~ /^[-+]/ && !isin(W[j], "-R -n --")) safe = 0
+  }
   if (c == "find") { safe = 1; for (j = i + 1; j <= m; j++) if (W[j] ~ /^-(files0|exec|ok)/) safe = 0 }
   if (c == "sed") safe = sed_edits_only(W, i, m)
   if (safe) return 0
   for (j = i + 1; j <= m; j++) {
     if (!names_ignore_at(W[j])) continue
-    if (isin(c, "rsync tar gtar zip du diff rg fd npx bunx pnpm yarn npm prettier eslint stylelint docker") && (W[j] ~ /^--(exclude|exclude-from|ignore-file|ignore-path|filter)=/ || W[j - 1] ~ /^--(exclude|exclude-from|ignore-file|ignore-path|filter)$/)) continue
+    if (takes_exclude_file(c, W, i, m) && (W[j] ~ /^--(exclude|exclude-from|ignore-file|ignore-path|filter)=/ || W[j - 1] ~ /^--(exclude|exclude-from|ignore-file|ignore-path|filter)$/)) continue
     return 2
   }
-  return names_ignore_at(SB[h]) ? 2 : 0
+  return names_ignore_at(SB[h] "") ? 2 : 0   # "": gawk 5.3 aborts when an unset element is passed on
 }
 # feeds_names — the pipe reaching segment p may carry a name out of an ignore file.
 function feeds_names(p) {
@@ -2676,6 +2686,8 @@ END {
   printf "%s\037%s\037%s\037%s\037%s\037%s\037%d\n", BEST, B_WHAT, B_TGT, B_MK, B_CLS, clip(B_DET), NSSH
 }
 AWK
+# A failure (awk missing, or crashing) must reach the caller: with no answer nothing is cleared, so
+# callers exit 3 and the developer is asked.
 guard_awk() { GW_MODE="$1" LC_ALL=C awk "$GUARD_AWK" 2>/dev/null; }
 
 # strip_data_heredocs — drop the bodies of quoted heredocs (<<'EOF', <<"EOF") that cat or tee
@@ -2919,7 +2931,7 @@ check_commit() {
   m "${S}${G}commit([[:space:]]|$)" || return 0
   _dir="$(json_field .cwd)"; _dir="${_dir:-${CLAUDE_PROJECT_DIR:-$PWD}}"
   # What the same command stages first isn't in the index yet, so it is worked out here.
-  _recs="$(printf '%s' "$cmd" | GW_CWD="$_dir" guard_awk commit)"
+  _recs="$(printf '%s' "$cmd" | GW_CWD="$_dir" guard_awk commit)" || exit 3
   _cdre='(^|[;&|(])[[:space:]]*cd[[:space:]]+([^;&|()[:space:]]+)'
   if [[ "$cmd" =~ $_cdre ]]; then
     _d="${BASH_REMATCH[2]//[\"\']/}"; case "$_d" in "~"*) _d="$HOME${_d#\~}" ;; esac
@@ -2953,7 +2965,7 @@ check_commit() {
 IGNORE_FILE='(^|[[:space:]/;&|"'"'"'])\.(git|docker|prettier|eslint|npm|stylelint)?ignore([[:space:];&|)"'"'"']|$)|\.gitattributes'
 IGN_REST="" IGN_EDITS="" IGN_USED="" ign_edit=""
 if m "$IGNORE_FILE"; then
-  _ign="$(printf '%s' "$cmd" | guard_awk ignore)"
+  _ign="$(printf '%s' "$cmd" | guard_awk ignore)" || exit 3
   if [[ "$_ign" == *$'\037'* ]]; then
     IGN_EDITS="$(lower "${_ign%%$'\037'*}")"
     _ign="${_ign#*$'\037'}"
@@ -3549,8 +3561,8 @@ done
 
 SSH_CLEARED=false
 if m '(^|[^a-z0-9_.-])(ssh|scp|rsync|wp|mysql|mariadb|psql|mongosh|mongo|redis-cli)([[:space:]]|$)|(mongodb|redis|rediss|postgres|postgresql|mysql|mariadb|mssql|sqlserver)(\+srv)?://'; then
-  IFS=$'\037' read -r r_dec r_what r_tgt r_mark r_cls r_det r_nssh <<< \
-    "$(printf '%s' "$cmd" | RG_MARKERS="$REMOTE_MARKERS" guard_awk remote)"
+  _remote="$(printf '%s' "$cmd" | RG_MARKERS="$REMOTE_MARKERS" guard_awk remote)" || exit 3
+  IFS=$'\037' read -r r_dec r_what r_tgt r_mark r_cls r_det r_nssh <<< "$_remote"
   case "${r_tgt:-}" in
     production) r_where="production (it names '${r_mark}')" ;;
     staging) r_where="staging (it names '${r_mark}')" ;;

@@ -86,7 +86,7 @@ else
   check "Grep tool type, no rg: every file checked"     deny  "$(decision Grep '{"pattern":"DB_PASSWORD","type":"php"}')"
 fi
 check "Grep tool unknown type: every file checked"      deny  "$(decision Grep '{"pattern":"DB_PASSWORD","type":"nosuchtype"}')"
-check "Grep tool rg-only syntax (\\d) still caught"     deny  "$(decision Grep '{"pattern":"Tr0ub\\dor"}')"
+check "Grep tool rg-only syntax (\\d) still caught"     deny  "$(decision Grep '{"pattern":"Tr0ub\\ddor"}')"
 check "rg with \\w pattern still caught"                deny  "$(bash_d 'rg -uu "DB_\w+"')"
 check "Grep tool, pattern in no secret file"            allow "$(decision Grep '{"pattern":"function"}')"
 check "Grep tool -i"                                    deny  "$(decision Grep '{"pattern":"db_password","-i":true}')"

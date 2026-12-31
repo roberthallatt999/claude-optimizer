@@ -689,7 +689,13 @@ bash_expect ask  'echo .env >> .gitignore; mv .gitignore /tmp/list && tar -cf - 
 bash_expect ask  "echo .env >> .gitignore; vim -es -c 'normal gf' .gitignore"
 bash_expect none 'echo .env >> .gitignore; cp .gitignore .gitignore.bak; python3 build.py'
 bash_expect none "echo .env >> .gitignore; sed -i '' -e '/^dist\$/d' -e 's/a/b/' .gitignore"
+bash_expect ask  'echo .env >> .gitignore; vim -u run.vim .gitignore'
+bash_expect ask  $'echo .env >> .gitignore; ex=1 vim .gitignore <<EOF\n:normal gf\nEOF'
+bash_expect ask  'echo .env >> .gitignore; npx tsx show.ts --exclude-from=.gitignore'
+bash_expect deny 'echo .env >> .gitignore; docker run -v .:/w img show --filter=.gitignore'
+bash_expect ask  $'echo .env >> .gitignore; cp .gitignore names; python3 - <<EOF\nshow("names")\nEOF'
 bash_expect none 'echo .env >> .gitignore; vim .gitignore'
+bash_expect none 'echo .env >> .prettierignore; pnpm exec prettier --ignore-path=.prettierignore --check .'
 # Asking about the ignore file must not hide that another file in the command holds a key.
 IGN_DIR="$(mktemp -d)"; printf 'key = %s\n' "$TOK_AWS" > "$IGN_DIR/notes.txt"
 bash_expect deny "echo .env >> .gitignore; python3 show.py .gitignore; cat $IGN_DIR/notes.txt"
@@ -825,6 +831,14 @@ record deny "$(decision_of "$T_OUT")" "a commit check that never finishes is den
 record 0 "$(find "$SLOW/tmp" -mindepth 1 | wc -l | tr -d ' ')" "and its copy of the files is removed"
 timed_guard none "$(jq -n '{tool_name:"Bash", tool_input:{command:"pkill -f my-dev-server"}}')"
 record none "$(decision_of "$T_OUT")" "the same command passes when the check is quick"
+# An awk that crashes has cleared nothing either (gawk 5.3 did, on one of these programs).
+mkdir "$SLOW/badawk"
+printf '#!/bin/sh\n[ -z "$GW_MODE" ] || exit 2\nexec %s "$@"\n' "$(command -v awk)" > "$SLOW/badawk/awk"; chmod +x "$SLOW/badawk/awk"
+for _c in '{ grep .env .gitignore; } | xargs cat' 'git add a.txt && git commit -m x' 'ssh staging.example.com uptime'; do
+  timed_guard badawk "$(jq -n --arg d "$SLOW/repo" --arg c "$_c" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}')"
+  record ask "$(decision_of "$T_OUT")" "asks when awk breaks: $_c"
+  record yes "$([[ "$T_OUT" == *"stopped before they finished"* ]] && echo yes || echo no)" "and says the check broke"
+done
 # Checks that break off part-way have cleared nothing: ask, don't pass.
 awk '/^READ_VERBS=/ { print "exit 3" } { print }' "$GUARD" > "$SLOW/broken.sh"
 record ask "$(decision_of "$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | bash "$SLOW/broken.sh")")" \
