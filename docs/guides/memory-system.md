@@ -76,6 +76,21 @@ itself is kept unchanged as history. After that the project stays in this mode w
 Each file records who wrote it and whether a person has checked it, so you can tell trusted notes from
 guesses.
 
+**Every change gets a log entry.** When Claude finishes a turn, a small script checks whether files changed since
+the last entry in `.okf/log.md`. If they did and there is no new entry, Claude is sent back once to write one: what
+changed, why, and the main files. Edits you make yourself are noticed too, and Claude is told about them when a
+session starts. It only runs in a git repository, and it never blocks you: if Claude still doesn't write the entry,
+you see a message and it asks again next turn. To turn it off, put this in `ai-config.conf` and refresh:
+
+```ini
+[options]
+change-log-check = false
+```
+
+**After moving from `MEMORY.md`.** Old notes may no longer match the code. The first run leaves a job in
+`.okf/handoff.md` for Claude to compare them, and it tells you which lines of your own `CLAUDE.md` still mention
+`MEMORY.md`.
+
 **Template map.** On ExpressionEngine, Coilpack, Craft and Bedrock (WordPress) sites, headless ones included, `--okf-memory` also builds
 `.okf/architecture/templates.md`. It lists which templates include or extend which, and which channels or
 sections each one uses. It's built by plain pattern matching, so it costs no tokens, and it updates on every

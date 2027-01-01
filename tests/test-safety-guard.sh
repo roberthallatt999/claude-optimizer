@@ -212,6 +212,18 @@ bash_expect none "cd /p && grep -n \"plain.token\\|hproj\\|relay/tokens\" test-x
 bash_expect none "printf '%s\\n' 'install -m 644 /run/x/ca.crt /usr/local/share/ca-certificates/ai.crt' >> Dockerfile"
 bash_expect none "cat > integrations/github.conf <<'EOF'${NL}[deny]${NL}Bash(gh auth token:*)${NL}Read(**/.env)${NL}EOF"
 bash_expect none "tee notes.md <<'EOF'${NL}never cat .env${NL}EOF"
+# json.dump( in a program given as a quoted heredoc, in a project that blocks *.dump files.
+DUMP_DIR="$(mktemp -d)"; mkdir -p "$DUMP_DIR/.claude/hooks"; printf '[deny]\n*.dump\n' > "$DUMP_DIR/.claude/hooks/protected-paths.conf"
+dump_decision() { decision_of "$(jq -n --arg c "$1" --arg d "$DUMP_DIR" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}' | CLAUDE_PROJECT_DIR="$DUMP_DIR" bash "$GUARD")"; }
+record none "$(dump_decision "python3 - <<'EOF'${NL}import json${NL}json.dump({}, open('a.json','w'))${NL}EOF")" "json.dump( in a python heredoc"
+record none "$(dump_decision "cd x && python3 <<'PY'${NL}import json, sys${NL}json.dump({}, sys.stdout)${NL}PY")" "json.dump( in a python heredoc after cd"
+record deny "$(dump_decision "python3 - <<'EOF'${NL}print(open('site.dump').read())${NL}EOF")" "a .dump file opened in a python heredoc"
+record deny "$(dump_decision "python3 - <<'EOF'${NL}import json${NL}EOF${NL}cat json.dump(N)")" "a glob after the heredoc is a read"
+record deny "$(dump_decision "cat json.dump(N); python3 - <<'EOF'${NL}json.dump(1)${NL}EOF")" "a glob before the heredoc is a read"
+record deny "$(dump_decision "cat <<'EOF'${NL}x${NL}EOF${NL}cat site.dump")" "cat of a .dump file"
+record deny "$(dump_decision "zsh <<'EOF'${NL}cat json.dump(N)${NL}EOF")" "a glob in a zsh heredoc is a read"
+record deny "$(dump_decision "python3 <<EOF${NL}\$(cat json.dump(N))${NL}EOF")" "an unquoted heredoc runs its substitutions"
+rm -rf "$DUMP_DIR"
 # …and these must still be caught.
 bash_expect deny "sed -n p .env"
 bash_expect deny "grep password .env"

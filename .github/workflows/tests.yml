@@ -57,6 +57,8 @@ jobs:
           tests/test-security-policy.sh
           projects/common/detect-frontend.sh
           projects/common/hooks/safety-guard.sh
+          projects/common/hooks/change-log-check.sh
+          tests/test-change-log-check.sh
           projects/common/okf/okf-check.sh
           projects/common/okf/template-map.sh
           scripts/sync-noslop.sh

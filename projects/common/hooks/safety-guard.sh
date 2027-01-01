@@ -2741,8 +2741,13 @@ m() { [[ "$lc" =~ $1 ]]; }
 # A command that names it (quotes and backslashes dropped, so ai-config.al''low counts, and a
 # glob such as ai-config.* or *.allow that could reach it) may only read it, or move it between
 # working tree, index and history with git. Every other form is denied: Claude never changes
-# which files the guard treats as ordinary. A commit message in a quoted heredoc is data.
+# which files the guard treats as ordinary. A commit message in a quoted heredoc is data, and
+# so is one that a lone cat or tee writes, or quoted text echo or printf adds to a notes file.
 _al_raw="$(lower "$cmd")"
+_al_one="$(lower "$cmd_scan")"
+if [[ "$cmd_scan" != "$cmd" && "$_al_one" != *$'\n'* && "$_al_one" =~ ^[[:space:]]*(cat|tee)[[:space:]][^\;\&\|\`\$\(\)]*$ ]]; then
+  _al_raw="$_al_one"
+fi
 _al_flat="$(printf '%s' "$_al_raw" | tr -d "\"'\\\\")"
 if [[ "$_al_flat" == *"$ALLOW_FILE"* || "$_al_flat" =~ ai-config\.[a-z]*[*?[] || "$_al_flat" =~ [*?]\.?allow ]]; then
   _al_check="$_al_raw"
@@ -2761,11 +2766,13 @@ if [[ "$_al_flat" == *"$ALLOW_FILE"* || "$_al_flat" =~ ai-config\.[a-z]*[*?[] ||
     done <<< "${_al_raw#*$'\n'}"
     [[ $_al_in == 1 ]] && _al_check="$_al_raw"   # unterminated: judge the whole command
   fi
-  _al_check="$(printf '%s' "$_al_check" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")"
+  # Quoted text becomes @, so a target that is partly quoted can't pass for a plain name.
+  _al_check="$(printf '%s' "$_al_check" | sed -E "s/'[^']*'/@/g; s/\"[^\"]*\"/@/g")"
+  _al_check="$(printf '%s' "$_al_check" | sed -E '/ai-config/!s#^([[:space:]]*(echo|printf)[[:space:]][^;&|<>]*)>{1,2}[[:space:]]*[a-z0-9_./-]+\.(md|mdx|txt|rst|log)[[:space:]]*$#\1#')"
   # Output thrown away or merged (2>/dev/null, >/dev/null, 2>&1) writes nothing.
   _al_check="$(printf '%s' "$_al_check" | sed -E 's#(^|[[:space:]])[0-9]?>{1,2}[[:space:]]*/dev/null([[:space:];&|]|$)#\1\2#g; s#(^|[[:space:]])[0-9]?>&[0-9]([[:space:];&|]|$)#\1\2#g')"
   _al_check="${_al_check//$'\n'/;}"
-  _al_read_re='^(cat|head|tail|less|more|wc|grep|egrep|fgrep|rg|diff|ls|stat|file|jq|echo|pwd|cd|git[[:space:]]+(add|status|diff|log|show|commit|blame|ls-files))([[:space:]][^<>`$()]*)?$'
+  _al_read_re='^(cat|head|tail|less|more|wc|grep|egrep|fgrep|rg|diff|ls|stat|file|jq|echo|printf|pwd|cd|gh[[:space:]]+(pr|issue)[[:space:]]+(create|edit|comment|view|list)|git[[:space:]]+(add|status|diff|log|show|commit|blame|ls-files))([[:space:]][^<>`$()]*)?$'
   IFS=$'\037' read -ra _al_segs <<< "$(printf '%s' "$_al_check" | sed -E 's/[;&|]+/'$'\037''/g')"
   for _al_seg in ${_al_segs[@]+"${_al_segs[@]}"}; do
     _al_seg="${_al_seg#"${_al_seg%%[![:space:]]*}"}"; _al_seg="${_al_seg%"${_al_seg##*[![:space:]]}"}"
@@ -2991,6 +2998,14 @@ while IFS= read -r tok; do
       _inline_re="(python[0-9.]*|node|deno|bun|ruby|perl|php)[[:space:]]+(-[a-z]+[[:space:]]+)*-[ce][[:space:]]*(\"[^\"]*|'[^']*)(^|[^a-z0-9_.])${_tok_re}\("
       _rest="${lc_paths//"$tok("/}"
       [[ "$lc_paths" =~ $_inline_re && "$_rest" != *"$tok"* ]] && continue
+    fi
+    # The same call in a program given to an interpreter as a quoted heredoc (python3 - <<'EOF').
+    if [[ "$tok" =~ ^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+$ && "$_rest" != *"$tok"* ]]; then
+      [[ -n "${_hd_outside+x}" ]] || _hd_outside="$(printf '%s\n' "$cmd" | drop_heredocs)" || _hd_outside="$cmd"
+      _hd_flat="$(lower "$_hd_outside" | tr '\n' ';')"
+      _hd_re="(^|[;&|])[[:space:]]*(python[0-9.]*|node|deno|bun|ruby|perl|php)([[:space:]]+-)?[[:space:]]*<<-?[[:space:]]*['\"][a-z_]"
+      _sh_re='(^|[^a-z0-9_.])((ba|z|da|k|fi)?sh|eval|source)([^a-z0-9_]|$)'
+      [[ "$_hd_flat" != *"$tok"* && "$_hd_flat" =~ $_hd_re && "${_hd_flat#*<<}" != *"<<"* && ! "$_hd_flat" =~ $_sh_re ]] && continue
     fi
     # A bare word ("credentials", "secrets") is prose in an echo or a commit message far more
     # often than a file name: only an existing file by that name counts. Key names still do.

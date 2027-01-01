@@ -76,6 +76,7 @@ run.
 | `skip-vscode = true` | `--skip-vscode` |
 | `design-skills = true` | `--design-skills` (`false` turns them off) |
 | `sandbox = devcontainer` | `--devcontainer` |
+| `change-log-check = false` | With `okf-memory`, stops asking Claude for a [log entry](memory-system.md) after every change |
 | `ci-checks = false` | For a project with no automated tests online: `--doctor` stops warning about missing checks |
 | `profile = work` | Use this [profile](profiles.md) for this project |
 | `philter = acme` | Use this [Philter](philter.md) policy. ai-config writes the name into a `.philter` file; commit that too |

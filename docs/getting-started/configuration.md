@@ -7,6 +7,7 @@ After `ai-config --project=.`, your project has these new files.
 | `CLAUDE.md` | Claude reads this at the start of every session: what the project is, how to run it, and the rules to follow |
 | `MEMORY.md` | Claude's notes: decisions, recent changes, where you left off. See [How Claude remembers](../guides/memory-system.md) |
 | `.claude/settings.local.json` | What Claude may do without asking, what it must ask about, and what it can never do |
+| `.claude/hooks/change-log-check.sh` | With `--okf-memory`: asks Claude for a log entry when files changed without one |
 | `.claude/hooks/safety-guard.sh` | The safety guard. It checks every command and file read before it happens. See [How it keeps you safe](../guides/safety.md) |
 | `.claude/rules/` | Coding rules for this kind of project. Most load only when Claude opens a matching file |
 | `.claude/libraries/` | Short notes on the libraries the project uses (Tailwind, Alpine.js and so on). Claude reads one only when it needs it |

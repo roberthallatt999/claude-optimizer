@@ -8,7 +8,8 @@ running record of what changed and why. Where this file mentions `MEMORY.md`, us
 - **Before substantive work**, read `.okf/index.md`, then open only the concepts the task
   needs — never the whole bundle. Quick self-contained questions don't need it.
 - **After a meaningful change** (feature, fix, refactor, config change), add one bullet under
-  today's `## YYYY-MM-DD` heading in `.okf/log.md`.
+  today's `## YYYY-MM-DD` heading in `.okf/log.md`.{{CHANGE_LOG_CHECK}} Each entry says what
+  changed, why, and the main files.
 - **For durable knowledge** — a convention, integration, or known issue — create or update
   one concept file and link it from `.okf/index.md`. Set `type`, `title`, `description`, and
   `generated: { by: claude-code/<model>, at: <ISO 8601> }`. Add a `verified` entry

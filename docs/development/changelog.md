@@ -14,6 +14,17 @@ What changed and why, newest first. For every commit, run `git log --oneline` in
   switch parts off, add your own or fork it.
 - **Dev containers say what they need.** `--devcontainer` tells you when VS Code's Dev Containers extension is missing
   and how to install it, and the guides ask for it first.
+- **Every change gets a log entry.** With `--okf-memory`, Claude is sent back once when files changed but
+  `.okf/log.md` has no new entry, and is told about changes made outside Claude. `change-log-check = false` turns it
+  off. A copy set up by hand in `.claude/scripts/` is moved to the standard place on refresh.
+- **Moving from `MEMORY.md` leaves less to tidy.** Index entries use the first sentence instead of a table row, the
+  handoff asks Claude to check old notes against the code, and lines in your `CLAUDE.md` that still mention
+  `MEMORY.md` are pointed out. A refresh no longer adds the old session handoff again after you've rewritten it.
+- **Two false alarms fixed in the guard.** Python's `json.dump(…)` in a heredoc isn't a database dump, and a note that
+  only mentions `ai-config.allow` isn't an edit to it.
+- **A refresh no longer stops halfway in a project with an `ai-config.allow`.** It ended silently after the safety
+  policy when your user settings blocked nothing on the list. Run `--refresh` again in those projects. The health
+  check also no longer reports a rule as missing when it was left out for a file you listed.
 - **Docs online.** The same pages `ai-config-docs` shows are published with GitHub Pages.
 - **The safety guard checks every file a command would read.** Wildcards, `~`, quoted names, names built from
   variables, and files listed after the first are all followed. If the check can't finish in eight seconds, the

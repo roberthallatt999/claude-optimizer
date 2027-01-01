@@ -153,6 +153,26 @@ check "git restore"                                     deny  "$(bash_d "git res
 check "git diff --output="                              deny  "$(bash_d "git diff --output=$AF")"
 check "cat with \$(…)"                                  deny  "$(bash_d "cat \$(echo $AF)")"
 check "cat it"                                          allow "$(bash_d "cat $AF")"
+check "a log entry in a quoted heredoc may name it"       allow "$(bash_d "cat >> .okf/log.md <<'EOF'
+- Listed the file in $AF.
+EOF")"
+check "…but not when the heredoc's target is the list"   deny  "$(bash_d "cat >> $AF <<'EOF'
+x
+EOF")"
+check "…or when the text is then run"                    deny  "$(bash_d "cat > x.sh <<'EOF'
+echo x >> $AF
+EOF
+bash x.sh")"
+check "…or when the script is run by its full path"      deny  "$(bash_d "cat > /tmp/x.sh <<'EOF'
+echo x >> $AF
+EOF
+/tmp/x.sh")"
+check "printf may add text naming it to a notes file"    allow "$(bash_d "printf 'add it to $AF\n' >> notes.md")"
+check "…not to a partly quoted name for the list"        deny  "$(bash_d "echo '$AF' >> ai-config.al\"low\"")"
+check "…not to a script"                                 deny  "$(bash_d "echo 'echo x >> $AF' > run.sh")"
+check "…not when piped on"                               deny  "$(bash_d "printf '$AF' | xargs rm")"
+check "a pull request title may name it: asks as usual"  ask   "$(bash_d "gh pr create --title 'Explain $AF' --body x")"
+check "…but gh output isn't redirected into it"          deny  "$(bash_d "gh pr view 1 > $AF")"
 check "grep it, piped to wc"                            allow "$(bash_d "grep -c sql $AF | wc -l")"
 check "git add / status / diff"                         allow "$(bash_d "git add $AF && git status --short && git diff --cached $AF")"
 check "git commit -m naming it"                         allow "$(bash_d "git commit -m \"chore(policy): add $AF entries\"")"
@@ -221,6 +241,11 @@ check "edit/write rules for the list are present"      yes "$(has_deny "$E" 'Edi
 check "report counts the honoured entries"             yes "$(grep -q 'ai-config.allow: 2 listed path' <<< "$out" && echo yes || echo no)"
 check "report names an ignored entry and why"          yes "$(grep -q "'.env.local' ignored — always blocked" <<< "$out" && echo yes || echo no)"
 check "report flags a user-settings rule"              yes "$(grep -q 'Read(\*\*/config.local.php) in your user settings' <<< "$out" && echo yes || echo no)"
+
+# User settings that block nothing on the list: the refresh used to stop right there.
+printf '{"permissions":{"deny":["Read(**/other.txt)"]}}\n' > "$E/user-settings.json"
+AI_CONFIG_USER_SETTINGS="$E/user-settings.json" deploy "$E" --refresh >/dev/null
+check "a refresh finishes when user settings block none" 0 "$?"
 
 # Taking an entry out of the list brings its rule back on the next refresh.
 printf 'system/user/config/config.local.php\n' > "$E/$AF"

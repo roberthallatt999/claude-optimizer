@@ -349,6 +349,120 @@ run "$s" --okf-memory --force
 assert_false "symlinked MEMORY.md: outside content never copied in" grep -rqF "OUTSIDE-SECRET" "$s/.okf"
 
 # ============================================================================
+echo -e "\n${CYAN}=== Log-entry check (change-log-check.sh) ===${NC}\n"
+# ============================================================================
+
+clc_project() {  # a git project with one file
+  local p; p=$(tmp_dir)
+  git -C "$p" init -q; git -C "$p" config user.email t@example.com; git -C "$p" config user.name t; git -C "$p" config commit.gpgsign false
+  echo '{"dependencies":{"next":"15"}}' > "$p/package.json"; touch "$p/next.config.js"; echo one > "$p/app.js"
+  echo "$p"
+}
+deploy() { local p="$1"; shift; "$SETUP_SCRIPT" --project="$p" --no-superpowers --skip-vscode "$@" < /dev/null 2>&1; }
+clc_count() { jq '[.hooks[]?[]?.hooks[]?.command | select(test("change-log-check"))] | length' "$1" 2>/dev/null || echo 0; }
+stop_status() {  # run the command the settings register, as Claude Code would
+  local c; c=$(jq -r '.hooks.Stop[].hooks[].command | select(test("change-log-check"))' "$1/.claude/settings.local.json")
+  printf '{"stop_hook_active":false}' | (cd "$1" && CLAUDE_PROJECT_DIR="$1" bash -c "$c") >/dev/null 2>&1; echo $?
+}
+
+p=$(clc_project); deploy "$p" --okf-memory --force >/dev/null
+assert_true "the hook is deployed and executable" test -x "$p/.claude/hooks/change-log-check.sh"
+assert_eq "SessionStart and Stop are registered once each" 2 "$(clc_count "$p/.claude/settings.local.json")"
+assert_true "the guard's own hook is still there" jq -e '.hooks.PreToolUse[].hooks[].command | select(test("safety-guard"))' "$p/.claude/settings.local.json"
+assert_true "CLAUDE.md says a hook checks" grep -q "Stop hook checks" "$p/CLAUDE.md"
+assert_eq "first stop records the baseline" 0 "$(stop_status "$p")"
+echo two > "$p/app.js"
+assert_eq "an unlogged edit is sent back" 2 "$(stop_status "$p")"
+echo '- Changed app.js.' >> "$p/.okf/log.md"
+assert_eq "and accepted once logged" 0 "$(stop_status "$p")"
+
+jq '.hooks.Stop += [{"hooks":[{"type":"command","command":"echo mine"}]}]' "$p/.claude/settings.local.json" > "$p/s" && mv "$p/s" "$p/.claude/settings.local.json"
+deploy "$p" --refresh >/dev/null
+assert_eq "--refresh doesn't register it twice" 2 "$(clc_count "$p/.claude/settings.local.json")"
+assert_true "--refresh keeps the project's other hooks" grep -q 'echo mine' "$p/.claude/settings.local.json"
+
+# A copy installed by hand under .claude/scripts/ moves to the standard place.
+mv "$p/.claude/hooks/change-log-check.sh" "$p/.claude/scripts/"; echo '#' > "$p/.claude/scripts/test-change-log-check.sh"
+jq '{hooks:{Stop:[{hooks:[{type:"command",command:"bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/change-log-check.sh stop"},{type:"command",command:"echo shared"}]}]}}' -n > "$p/.claude/settings.json"
+deploy "$p" --refresh >/dev/null
+assert_eq "the old registration is removed" 0 "$(clc_count "$p/.claude/settings.json")"
+assert_true "other shared hooks stay" grep -q 'echo shared' "$p/.claude/settings.json"
+assert_false "the old script and its test are gone" ls "$p/.claude/scripts/change-log-check.sh" "$p/.claude/scripts/test-change-log-check.sh"
+assert_true "they were backed up" bash -c 'ls "$1"/.claude/ai-config/backups/*/.claude/scripts/change-log-check.sh' _ "$p"
+assert_true "the standard copy is there" test -x "$p/.claude/hooks/change-log-check.sh"
+
+# Registered by the team in the committed settings: not registered again in the personal ones.
+jq -n 'def h($m): [{hooks:[{type:"command",command:("bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/change-log-check.sh " + $m)}]}]; {hooks:{Stop:h("stop"),SessionStart:h("session-start")}}' > "$p/.claude/settings.json"
+jq '.hooks |= (del(.SessionStart) | .Stop |= map(select(any(.hooks[]; .command | test("change-log-check")) | not)))' "$p/.claude/settings.local.json" > "$p/s" && mv "$p/s" "$p/.claude/settings.local.json"
+deploy "$p" --refresh >/dev/null
+assert_eq "a shared registration isn't repeated locally" 0 "$(clc_count "$p/.claude/settings.local.json")"
+rm "$p/.claude/settings.json"; deploy "$p" --refresh >/dev/null
+
+"$SETUP_SCRIPT" --save-policy --project="$p" < /dev/null >/dev/null 2>&1
+assert_false "--save-policy doesn't mention it while it's on" grep -q '^change-log-check' "$p/ai-config.conf"
+sed 's/^\[options\]$/[options]\nchange-log-check = false/' "$p/ai-config.conf" > "$p/c" && mv "$p/c" "$p/ai-config.conf"
+out=$(deploy "$p" --refresh)
+assert_false "change-log-check = false is a known option" grep -q "unknown key 'change-log-check'" <<< "$out"
+assert_eq "…and unregisters it" 0 "$(clc_count "$p/.claude/settings.local.json")"
+assert_true "…keeping other hooks" grep -q 'echo mine' "$p/.claude/settings.local.json"
+assert_false "…and CLAUDE.md no longer mentions the hook" grep -q "Stop hook checks" "$p/CLAUDE.md"
+"$SETUP_SCRIPT" --save-policy --project="$p" < /dev/null >/dev/null 2>&1
+assert_true "--save-policy keeps the opt-out" grep -q '^change-log-check = false' "$p/ai-config.conf"
+
+p=$(clc_project); deploy "$p" --okf-memory --force >/dev/null
+"$SETUP_SCRIPT" --uninstall --project="$p" --force < /dev/null >/dev/null 2>&1
+assert_eq "--uninstall unregisters it" 0 "$(clc_count "$p/.claude/settings.local.json")"
+p=$(clc_project); deploy "$p" --force >/dev/null
+assert_eq "not registered without --okf-memory" 0 "$(clc_count "$p/.claude/settings.local.json")"
+
+# ============================================================================
+echo -e "\n${CYAN}=== Moving from MEMORY.md ===${NC}\n"
+# ============================================================================
+
+p=$(clc_project)
+cat > "$p/MEMORY.md" <<'EOF'
+# Memory
+
+## Architecture
+
+| Layer | Technology | Notes |
+|---|---|---|
+| Web | Next.js | app router |
+
+The site is a Next.js app behind a CDN. It has two workers.
+
+## Known Issues
+
+- **Slow build** on the first run
+
+## Integrations
+
+| Service | Use |
+|---|---|
+| Mail | receipts |
+EOF
+deploy "$p" --okf-memory --force > "$p/out.txt"
+assert_true "a table is skipped for the first sentence" grep -qF '(/concepts/architecture.md) — The site is a Next.js app behind a CDN.' "$p/.okf/index.md"
+assert_true "a list gives its first item, without markup" grep -qF '(/concepts/known-issues.md) — Slow build on the first run' "$p/.okf/index.md"
+assert_true "only a table: no description" grep -qE '\(/concepts/integrations\.md\)$' "$p/.okf/index.md"
+assert_true "the handoff asks for the notes to be checked" grep -q "Compare the notes migrated from MEMORY.md with the code" "$p/.okf/handoff.md"
+assert_eq "okf-memory.md lists .okf/** once" 1 "$(grep -c '"\.okf/\*\*"' "$p/.claude/rules/okf-memory.md")"
+
+# The handoff is rewritten every session; the old one in MEMORY.md must not come back.
+printf '\n## Session Handoff\n\nOld unfinished work.\n' >> "$p/MEMORY.md"
+cp "$p/.okf/handoff.md" "$p/h.md"; printf -- '---\ntype: Session Handoff\ntitle: Session Handoff\n---\n\n# Last Session\n\nNew work.\n' > "$p/.okf/handoff.md"
+deploy "$p" --refresh >/dev/null
+assert_false "a rewritten handoff doesn't get the old one back" grep -q 'Old unfinished work' "$p/.okf/handoff.md"
+cp "$p/h.md" "$p/.okf/handoff.md"; deploy "$p" --refresh >/dev/null
+assert_true "an untouched handoff does get it" grep -q 'Old unfinished work' "$p/.okf/handoff.md"
+
+printf '\n## Memory\n\nLog every change in `MEMORY.md`.\n' >> "$p/CLAUDE.md"
+out=$(deploy "$p" --refresh)
+line=$(grep -n 'Log every change in' "$p/CLAUDE.md" | cut -d: -f1)
+assert_true "an older MEMORY.md instruction is pointed out by line" grep -q "CLAUDE.md line $line" <<< "$out"
+assert_eq "and the notes task isn't added twice" 1 "$(grep -c 'Compare the notes migrated' "$p/.okf/handoff.md")"
+
+# ============================================================================
 echo ""
 echo -e "${CYAN}================================${NC}"
 echo -e "  ${GREEN}PASS${NC}: $PASS"
